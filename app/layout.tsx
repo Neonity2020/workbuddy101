@@ -1,5 +1,6 @@
 import { RootProvider } from 'fumadocs-ui/provider/next';
 import { Geist, Geist_Mono } from 'next/font/google';
+import { siteConfig } from '@/lib/site';
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import './globals.css';
@@ -8,12 +9,15 @@ const geistSans = Geist({ subsets: ['latin'], variable: '--font-geist-sans' });
 const geistMono = Geist_Mono({ subsets: ['latin'], variable: '--font-geist-mono' });
 
 export const metadata: Metadata = {
+  metadataBase: new URL(siteConfig.url),
   title: {
-    default: 'WorkBuddy 101 · 我的 WorkBuddy 生态实践手册',
-    template: '%s · WorkBuddy 101',
+    default: siteConfig.title,
+    template: `%s · ${siteConfig.name}`,
   },
-  description:
-    '记录我使用 WorkBuddy 生态的方法、工作流与真实用例：从上下文管理、Skills 沉淀到自动化与多 Agent 协作。',
+  description: siteConfig.description,
+  applicationName: siteConfig.name,
+  authors: [{ name: siteConfig.author }],
+  keywords: [...siteConfig.keywords],
 };
 
 export default function Layout({ children }: { children: ReactNode }) {

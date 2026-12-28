@@ -15,6 +15,30 @@ import {
   Zap,
 } from 'lucide-react';
 import Link from 'next/link';
+import { createPageMetadata } from '@/lib/seo';
+import { JsonLd } from '@/components/json-ld';
+import { absoluteUrl, siteConfig } from '@/lib/site';
+
+export const metadata = createPageMetadata({ path: '/' });
+
+const faqs = [
+  {
+    q: 'WorkBuddy 101 是什么？',
+    a: 'WorkBuddy 101 是一份个人实践手册，记录作者使用 WorkBuddy 生态的方法、工作流与真实用例，包含 6 个核心方法、6 个可复用用例以及提示词、Skill 与验收清单模板。',
+  },
+  {
+    q: '这是 WorkBuddy 官方站点吗？',
+    a: '不是。本站是个人实践笔记，与 WorkBuddy 官方无关；使用的 WorkBuddy 徽标归腾讯所有，仅用于标识与本站内容直接相关的生态主题。',
+  },
+  {
+    q: '文档和博客有什么区别？',
+    a: '文档（/docs）是可照着做的操作手册，按核心方法、实战用例、模板与清单组织；博客（/blogs）是实践随笔与复盘，记录取舍、踩坑与演化过程。',
+  },
+  {
+    q: '如何开始使用这份手册？',
+    a: '建议先读「快速开始」了解四步工作法，再挑一个贴近自己工作的实战用例照着跑通，最后把有效的提示词与约束沉淀到自己的模板库。',
+  },
+];
 
 const workflow = [
   {
@@ -124,6 +148,33 @@ const methods = [
 export default function HomePage() {
   return (
     <HomeLayout {...baseOptions()} nav={{ ...baseOptions().nav, transparentMode: 'top' }}>
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: siteConfig.name,
+          url: siteConfig.url,
+          description: siteConfig.description,
+          inLanguage: 'zh-CN',
+          author: { '@type': 'Person', name: siteConfig.author },
+          potentialAction: {
+            '@type': 'SearchAction',
+            target: `${absoluteUrl('/api/search')}?query={search_term_string}`,
+            'query-input': 'required name=search_term_string',
+          },
+        }}
+      />
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'FAQPage',
+          mainEntity: faqs.map((item) => ({
+            '@type': 'Question',
+            name: item.q,
+            acceptedAnswer: { '@type': 'Answer', text: item.a },
+          })),
+        }}
+      />
       <main>
         {/* Hero */}
         <section className="hero-glow relative overflow-hidden border-b border-fd-border/70">
@@ -281,6 +332,26 @@ export default function HomePage() {
                 <p className="mt-1.5 text-xs text-fd-muted-foreground">{item.desc}</p>
               </Link>
             ))}
+          </div>
+        </section>
+
+        {/* FAQ */}
+        <section className="border-y border-fd-border/70 bg-fd-muted/40 py-20">
+          <div className="mx-auto max-w-5xl px-6">
+            <div className="max-w-2xl">
+              <p className="text-xs font-semibold tracking-widest text-fd-primary uppercase">FAQ</p>
+              <h2 className="mt-3 text-2xl font-bold tracking-tight text-fd-foreground sm:text-3xl">
+                常见问题
+              </h2>
+            </div>
+            <div className="mt-10 grid gap-4 sm:grid-cols-2">
+              {faqs.map((item) => (
+                <div key={item.q} className="rounded-xl border border-fd-border bg-fd-background p-5">
+                  <h3 className="text-sm font-semibold text-fd-foreground">{item.q}</h3>
+                  <p className="mt-2 text-xs leading-6 text-fd-muted-foreground">{item.a}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </section>
 

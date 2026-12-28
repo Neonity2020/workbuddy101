@@ -9,6 +9,9 @@ import { ArrowLeft, CalendarDays, Clock3 } from 'lucide-react';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import type { Metadata } from 'next';
+import { createBreadcrumbList, createPageMetadata } from '@/lib/seo';
+import { JsonLd } from '@/components/json-ld';
+import { absoluteUrl, siteConfig } from '@/lib/site';
 
 export default async function BlogArticlePage(props: PageProps<'/blogs/[slug]'>) {
   const { slug } = await props.params;
@@ -25,6 +28,27 @@ export default async function BlogArticlePage(props: PageProps<'/blogs/[slug]'>)
 
   return (
     <HomeLayout {...baseOptions()}>
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'BlogPosting',
+          headline: page.data.title,
+          description: page.data.description,
+          url: absoluteUrl(page.url),
+          mainEntityOfPage: absoluteUrl(page.url),
+          datePublished: page.data.date,
+          dateModified: page.data.date,
+          inLanguage: 'zh-CN',
+          keywords: page.data.tags.join(', '),
+          author: { '@type': 'Person', name: page.data.author },
+          publisher: { '@type': 'Person', name: siteConfig.author },
+          isPartOf: { '@type': 'WebSite', name: siteConfig.name, url: siteConfig.url },
+          breadcrumb: createBreadcrumbList([
+            { name: '博客', path: '/blogs' },
+            { name: page.data.title ?? '', path: page.url },
+          ]),
+        }}
+      />
       <main className="mx-auto max-w-6xl px-6 py-10 sm:py-14">
         <div className="flex gap-12">
           <article className="min-w-0 flex-1">
@@ -37,10 +61,10 @@ export default async function BlogArticlePage(props: PageProps<'/blogs/[slug]'>)
                 返回博客
               </Link>
               <span>·</span>
-              <span className="inline-flex items-center gap-1">
+              <time dateTime={page.data.date} className="inline-flex items-center gap-1">
                 <CalendarDays className="size-3.5" />
                 {page.data.date}
-              </span>
+              </time>
               <span>·</span>
               <span className="inline-flex items-center gap-1">
                 <Clock3 className="size-3.5" />
@@ -104,8 +128,12 @@ export async function generateMetadata(props: PageProps<'/blogs/[slug]'>) {
   const page = blogSource.getPage([slug]);
   if (!page) notFound();
 
-  return {
+  return createPageMetadata({
     title: page.data.title,
     description: page.data.description,
-  };
+    path: page.url,
+    type: 'article',
+    publishedTime: page.data.date,
+    tags: page.data.tags,
+  });
 }

@@ -3,12 +3,15 @@ import { baseOptions } from '@/lib/layout.shared';
 import { getBlogPosts } from '@/lib/blog';
 import { BlogFilter } from '@/components/blog-filter';
 import { PenLine } from 'lucide-react';
-import type { Metadata } from 'next';
+import { createPageMetadata } from '@/lib/seo';
+import { JsonLd } from '@/components/json-ld';
+import { absoluteUrl } from '@/lib/site';
 
-export const metadata: Metadata = {
+export const metadata = createPageMetadata({
   title: '博客',
   description: '关于 WorkBuddy 生态的实践随笔、复盘与效率思考。',
-};
+  path: '/blogs',
+});
 
 export default async function BlogsPage() {
   const posts = await getBlogPosts();
@@ -16,6 +19,25 @@ export default async function BlogsPage() {
 
   return (
     <HomeLayout {...baseOptions()} nav={{ ...baseOptions().nav, transparentMode: 'top' }}>
+      <JsonLd
+        data={{
+          '@context': 'https://schema.org',
+          '@type': 'CollectionPage',
+          name: '博客与复盘 · WorkBuddy 101',
+          description: '关于 WorkBuddy 生态的实践随笔、复盘与效率思考。',
+          url: absoluteUrl('/blogs'),
+          inLanguage: 'zh-CN',
+          mainEntity: {
+            '@type': 'ItemList',
+            itemListElement: posts.map((post, index) => ({
+              '@type': 'ListItem',
+              position: index + 1,
+              url: absoluteUrl(post.url),
+              name: post.title,
+            })),
+          },
+        }}
+      />
       <main>
         <section className="hero-glow relative overflow-hidden border-b border-fd-border/70">
           <div className="hero-grid pointer-events-none absolute inset-0 opacity-70" />
