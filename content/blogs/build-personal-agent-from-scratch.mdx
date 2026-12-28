@@ -1,0 +1,591 @@
+---
+title: 从 0 搭建个人专属 Agent：Harness 核心框架、上下文压缩与长程任务处理
+description: 模型只是发动机，真正决定 Agent 能不能替你把活干完的是外面的那层 Harness。本文从零拆解个人专属 Agent 的工程架构：先搭建最小可用的 Agent Harness 核心循环，再攻克长对话下的分层上下文压缩，最后设计可断点续跑、可自验证的长程任务执行机制。
+date: 2026-12-28
+author: Neonity
+tags: [AI Agent, Agent Harness, 上下文工程, 长程任务]
+---
+
+很多人第一次尝试搭「个人专属 Agent」，很容易走同一条弯路：先挑一个星标最高的多 Agent 框架，一口气接上三十个 MCP 工具和几十条花哨提示词，结果演示前五分钟很惊艳，真正干活聊到第 15 轮就开始失忆、重复改错文件，或者干脆卡在半路自己宣布「已经完成」。
+
+问题通常不在模型不够聪明。**模型本身只是一个无状态的推理引擎，给它什么输入、允许它调用什么工具、什么时候踩刹车、崩了怎么接着跑，全由包在模型外面的那层运行时决定——这就是 Agent Harness。**
+
+这篇文章不推荐任何重型黑盒框架，而是从零把一个个人专属 Agent 拆成三根递进的工程支柱：先立住极简可控的 Harness 核心循环，再解决长对话里的分层上下文压缩，最后用磁盘状态机和检查点把长程任务托稳。
+
+> **一句话总纲**：用极简 Harness 管住循环、工具与权限边界；用分层上下文压缩守住窗口信噪比与 Prompt Cache；用外部状态、检查点与验证门禁托住长程任务。
+
+---
+
+## 目录
+
+1. [先立概念：为什么决定上限的是 Harness，而不是框架噱头](#1-先立概念为什么决定上限的是-harness而不是框架噱头)
+2. [第一根柱子：从 0 搭建 Agent Harness 核心框架](#2-第一根柱子从-0-搭建-agent-harness-核心框架)
+3. [第二根柱子：上下文压缩——让 Agent 聊 100 轮也不失忆、不降智](#3-第二根柱子上下文压缩让-agent-聊-100-轮也不失忆不降智)
+4. [第三根柱子：长程任务处理——跑得久、断得了、不跑偏](#4-第三根柱子长程任务处理跑得久断得了不跑偏)
+5. [从 0 到 1 的四阶段演进路线](#5-从-0-到-1-的四阶段演进路线)
+6. [复盘：自建个人 Agent 与现成产品如何取舍](#6-复盘自建个人-agent-与现成产品如何取舍)
+
+---
+
+## 1. 先立概念：为什么决定上限的是 Harness，而不是框架噱头
+
+把一个真正能长期干活的个人 Agent 剖开，里面其实只有三层，职责非常清楚：
+
+- **Model（推理引擎）**：负责理解意图、做权衡、决定下一步调用什么工具。它无状态、记不住上次对话，也看不到你没喂给它的事实。
+- **Agent Harness（确定性运行时底座）**：包在模型外面的控制程序，负责主循环调度、上下文组装、工具注册与权限拦截、输出限流、压缩触发、预算熔断和状态落盘。
+- **Personal Layer（个人专属层）**：你自己的工作原则、项目约定、记忆、按需加载的 Skills 和常用数据源。这才是「专属」二字的来源。
+
+三层之间的数据流，画成一张图就能一眼看清：
+
+```text
+  [触发入口] CLI / 桌面窗口 / IM 消息 / 定时任务
+                       │
+                       ▼
+┌──────────────────────────────────────────────────────────┐
+│                     Agent Harness                        │
+│                                                          │
+│  ┌──────────────┐   ┌────────────────┐   ┌────────────┐  │
+│  │  Task Runner │──▶│   Agent Loop   │──▶│  Compactor │  │
+│  │ (切片/门禁)   │   │  (预算/中断)   │   │ (分层压缩)  │  │
+│  └──────┬───────┘   └───────┬────────┘   └─────┬──────┘  │
+│         │                   │                  │         │
+│         ▼                   ▼                  ▼         │
+│  ┌──────────────┐   ┌────────────────┐   ┌────────────┐  │
+│  │ Context      │   │ Tool Registry  │   │ Transcript │  │
+│  │ Builder      │   │ & Policy Gate  │   │ (JSONL)    │  │
+│  └──────┬───────┘   └───────┬────────┘   └─────┬──────┘  │
+└─────────┼───────────────────┼──────────────────┼─────────┘
+          │                   │                  │
+          ▼                   ▼                  ▼
+    [ LLM API ]      [ 隔离工作区 / 工具 ]   [ 磁盘任务台 ]
+  (推理 + KV Cache)   (文件/Shell/MCP/沙盒)  (SPEC/PLAN/PROGRESS)
+```
+
+为什么要亲手搭一套极简 Harness，而不是直接套一个「大而全」的框架？原因很朴素：
+
+1. **排障透明**：模型一旦跑偏，你能直接打开会话日志看清这一轮到底喂进去什么上下文、工具返回了多少噪声，而不是在十几层抽象回调里猜谜。
+2. **按需裁剪**：个人 Agent 不需要企业级多租户编排和花哨节点画布，几百行清晰的代码比一套两万行的框架更容易长期维护。
+3. **守住工程分界线**：这正对应了[土豆姐 poteto 的 AI Agent 工程观](/blogs/poteto-ai-agent-views)里的核心原则——**「把确定性的部分剥离出来写成代码，只把真正需要判断力的部分留给模型」**。权限校验、输出截断、检查点、完成门禁全都是确定性逻辑，就该写在 Harness 代码里，而不是写进一段祈祷模型遵守的提示词里。
+
+---
+
+## 2. 第一根柱子：从 0 搭建 Agent Harness 核心框架
+
+搭核心框架最怕第一天就过度设计。一个好用的个人 Agent Harness，只需要五个彼此正交的最小原语。
+
+### 2.1 极简目录结构
+
+把「运行时代码」与「个人工作区状态」彻底分开——换模型、升级代码都不会弄丢你攒下的记忆、Skill 和任务进度：
+
+<Files>
+  <Folder name="my-agent" defaultOpen>
+    <Folder name="harness" defaultOpen>
+      <File name="loop.ts" />
+      <File name="context.ts" />
+      <File name="tools.ts" />
+      <File name="policy.ts" />
+      <File name="compactor.ts" />
+      <File name="checkpoint.ts" />
+      <Folder name="tools">
+        <File name="read.ts" />
+        <File name="edit.ts" />
+        <File name="search.ts" />
+        <File name="shell.ts" />
+      </Folder>
+    </Folder>
+    <Folder name="workspace" defaultOpen>
+      <File name="SOUL.md" />
+      <File name="MEMORY.md" />
+      <Folder name="skills">
+        <File name="README.md" />
+      </Folder>
+      <Folder name="tasks">
+        <File name="example-task/" />
+      </Folder>
+    </Folder>
+    <Folder name="sessions" defaultOpen>
+      <File name="2026-12-28-001.jsonl" />
+    </Folder>
+  </Folder>
+</Files>
+
+`SOUL.md` 放稳定不变的角色与表达偏好，`MEMORY.md` 放跨会话长期约定，`skills/` 放按需加载的流程手册，`tasks/` 放长程任务状态，`sessions/` 则是只追加的会话账本。
+
+### 2.2 核心主循环（The Agent Loop）
+
+早期的 Agent 教程喜欢画复杂的静态有向图：先走「规划节点」，再进「搜索节点」，然后跳「写作节点」。实际跑起来你会发现，真实任务随时会遇到意外报错、漏读文件、需要回头补验证，写死的流程图反而最容易卡死。
+
+现代强 Agent 的核心其实朴素得出奇：**就是一个带守卫条件的受控 `while` 循环**——让模型在真实工具反馈里自己决定下一步，而 Harness 负责兜住预算、中断、压缩、异常和收口。下面是一段可直接作为起步骨架的核心实现：
+
+```ts
+// harness/loop.ts
+export interface TurnResult {
+  status: 'done' | 'budget_exhausted' | 'aborted' | 'blocked';
+  finalText: string;
+  stepsUsed: number;
+  totalTokens: number;
+}
+
+export async function runAgentTurn(ctx: RunContext): Promise<TurnResult> {
+  let steps = 0;
+
+  while (steps < ctx.budget.maxSteps) {
+    if (ctx.signal.aborted) {
+      return { status: 'aborted', finalText: '', stepsUsed: steps, totalTokens: ctx.usage.total };
+    }
+    if (ctx.usage.total >= ctx.budget.maxTokens) {
+      return { status: 'budget_exhausted', finalText: '', stepsUsed: steps, totalTokens: ctx.usage.total };
+    }
+
+    steps++;
+    // 1. 调模型前先检查水位线，必要时执行分层压缩
+    await maybeCompact(ctx);
+
+    // 2. 按缓存友好的四段式结构拼装请求并调用模型
+    const messages = buildPromptMessages(ctx);
+    const response = await ctx.llm.generate({
+      system: ctx.systemPrompt,
+      tools: ctx.toolSchemas,
+      messages,
+      signal: ctx.signal,
+    });
+
+    ctx.usage.record(response.usage);
+    await ctx.ledger.append({ type: 'assistant', step: steps, response });
+    ctx.messages.push(response.assistantMessage);
+
+    // 3. 模型不再发起工具调用时，先过停止守卫（Stop Guard），不能无条件放行
+    if (response.toolCalls.length === 0) {
+      const guard = await ctx.stopGuard?.(ctx, response.text);
+      if (!guard || guard.allow) {
+        return {
+          status: 'done',
+          finalText: response.text,
+          stepsUsed: steps,
+          totalTokens: ctx.usage.total,
+        };
+      }
+      ctx.messages.push({ role: 'user', content: guard.feedback });
+      continue;
+    }
+
+    // 4. 逐个执行工具：权限校验 + 异常转为结构化观察值喂回模型自修复
+    for (const call of response.toolCalls) {
+      const decision = await ctx.policy.check(call, ctx);
+      let output: ToolObservation;
+
+      if (decision.action === 'deny') {
+        output = { ok: false, errorCode: 'POLICY_DENIED', content: decision.reason };
+      } else if (decision.action === 'ask' && !(await ctx.askUser(call, decision.reason))) {
+        output = { ok: false, errorCode: 'USER_REJECTED', content: '用户拒绝了该操作，请调整方案。' };
+      } else {
+        try {
+          const raw = await ctx.tools.execute(call, { signal: ctx.signal, timeoutMs: 30_000 });
+          output = guardToolOutput(call.id, raw, ctx.outputDir);
+        } catch (err) {
+          output = {
+            ok: false,
+            errorCode: 'TOOL_ERROR',
+            content: err instanceof Error ? err.message : String(err),
+          };
+        }
+      }
+
+      const toolMsg = { role: 'tool' as const, toolCallId: call.id, content: output.content };
+      ctx.messages.push(toolMsg);
+      await ctx.ledger.append({ type: 'tool', step: steps, call, output });
+    }
+  }
+
+  return { status: 'budget_exhausted', finalText: '', stepsUsed: steps, totalTokens: ctx.usage.total };
+}
+```
+
+这个 60 行左右的循环里有四个非常关键的工程习惯：
+
+- **工具报错绝不直接崩溃退出**：用 `try/catch` 把错误变成 `{ ok: false, errorCode, content }` 喂回模型，大部分拼写错误、参数不合法和命令失败，模型下一轮自己就能修好。
+- **预算与中断是一等公民**：`maxSteps`、`maxTokens` 和 `AbortSignal` 必须在循环顶层硬拦截，绝不指望模型「自己注意省钱」。
+- **Stop Guard 防止提前交差**：模型没有发起工具调用，不等于任务真做完了。在长程任务或有验收命令的场景里，停止守卫可以替你核对一次测试状态，没过就把原因塞回循环继续干。
+- **先记账再推进**：每一步的模型响应与工具结果都落盘进 `JSONL`，程序哪怕中途被 `kill -9`，现场也不会蒸发。
+
+### 2.3 工具系统与三档权限网关
+
+新手搭 Agent 最容易犯的第二个错，是觉得工具越多越强。实际上，**每多挂一个工具，它的 JSON Schema 就会在每一轮对话里固定吃掉上下文预算**，而且功能重叠的工具还会让模型频繁选错。
+
+更稳妥的做法是坚持「**少而精的正交原语 + Skills 渐进式披露**」：常驻工具只保留 6 个核心原语——`read_file`、`edit_file`、`search`、`shell`、`memory_write`、`task_update`；遇到特定场景的长流程（比如「周报生成」「部署检查」「代码审查」），先只在系统提示里留一行索引描述，模型真正命中时再按路径读取对应 Skill 正文。
+
+所有工具调用在真正落地之前，必须先过一道独立于提示词之外的三档权限网关：
+
+| 权限档位 | 典型操作 | 执行方式 |
+| --- | --- | --- |
+| `allow` | 读工作区内文件、代码检索、查只读状态命令（如 `git status`） | 自动放行，保持循环流畅 |
+| `ask` | 写入或覆盖文件、执行非只读 Shell 命令、调用外部发信/发布接口 | 暂停并展示具体参数，人工确认后继续 |
+| `deny` | 读取 `.env` / SSH 私钥、高危破坏性命令（如 `rm -rf /`）、越出工作区根目录的路径 | 代码层硬拦截，不给人工误点机会 |
+
+同时给工具执行层加上三条确定性护栏：**路径沙盒校验**（`path.resolve` 后校验必须落在允许根目录下，防止 `../` 越界和软链接逃逸）、**单次执行超时**（默认 30 秒，长命令需显式指定）以及 **stdout/stderr 截断与落盘**（后文第 3 节细拆）。
+
+### 2.4 Prompt 布局与 Prompt Cache 友好性
+
+多轮 Agent 调用非常吃成本与首字延迟，而决定你能不能稳定吃到服务端 KV Cache（Prompt Cache）的关键，在于**请求前缀有没有被你自己弄脏**。
+
+组装请求时严格按「**越稳定放越前面，越动态放越后面**」排成四段：
+
+1. **System Prompt + 固定工具 Schema（最稳定）**：核心行为准则与按固定字母序排列的工具定义。不要在开头塞精确到秒的当前时间，也不要每轮动态增删或重排工具列表——哪怕改一个字符，整段缓存都会失效。
+2. **个人常驻配置与 Skill 索引（低频变化）**：`SOUL.md`、`MEMORY.md` 精简摘要以及各 Skill 的一行路径索引。
+3. **Append-Only 历史消息（只追加）**：保持前几轮已经发送过的消息字节级不变，新产生的 `assistant` 与 `tool` 消息只往尾部追加。
+4. **动态尾块与当前输入（每轮变化）**：当前时间、Git 分支状态、任务切片进度和用户本轮指令，统统放在消息序列最末尾。
+
+只要养成这个布局习惯，长对话里绝大部分前缀 Token 都能命中缓存，成本和延迟会立刻降一个量级。
+
+### 2.5 Append-Only 会话账本
+
+把每次会话完整记录在 `sessions/<id>.jsonl` 里，每行一条带时间戳的 JSON 事件（`user`、`assistant`、`tool`、`compaction_checkpoint`、`error`）。这本账本带来三个远超预期的收益：
+
+- **崩溃可恢复**：重启后按顺序重放（从最近一条 `compaction_checkpoint` 开始），立刻回到断电前的状态；
+- **可复盘进化**：每隔两周翻一遍账本里「用户反复纠偏」的片段，把教训提炼成新的 lint 规则、工具校验或 Skill；
+- **成本可观测**：每一步花了多少输入 Token、缓存命中率多少、哪个工具输出最臃肿，跑一行 `jq` 统计就一目了然。
+
+---
+
+## 3. 第二根柱子：上下文压缩——让 Agent 聊 100 轮也不失忆、不降智
+
+Core Loop 跑通后，很快就会撞上第二堵墙：聊天不到二十分钟，上下文就膨胀到十几万 Token，回答越来越糊、越来越慢，账单却越滚越大。
+
+### 3.1 窗口有 200K 甚至 1M，为什么仍然必须压缩
+
+很多人以为「现在模型都支持长窗口了，压缩是不是多此一举？」恰恰相反，工程实践里窗口越长，越不能靠「无脑全塞」硬撑，原因有三条：
+
+1. **上下文腐化（Context Rot）**：随着过期日志、失败重试、废弃方案越堆越多，有效约束的信噪比急速下降。模型注意力会被大量中间噪声稀释，开始忘记你第 1 轮写下的禁止项。
+2. **多轮重发的成本与延迟放大**：Agent 每调一次工具就相当于重发一次完整前缀。单步看似只多了 5000 Token，跑 30 步下来就是额外处理十几万 Token。
+3. **大输出瞬时爆窗**：一次不设防的 `cat` 日志、一次全量测试堆栈或一个未裁剪的网页 HTML，单次工具返回就能直接吞掉大半个窗口。
+
+在[上下文才是真正的提示词](/blogs/context-is-the-real-prompt)里我们聊过，好上下文的核心是「给了什么、排除了什么」。放在 Agent 运行时里，压缩本质上就是**持续替模型清理过期噪声、只留下当前决策需要的高信噪比状态**。
+
+### 3.2 四层渐进式压缩策略
+
+千万别一超水位线就粗暴砍掉前半段对话。把压缩拆成成本从低到高的四层，能用确定性代码省下来的 Token，绝不花钱调模型去总结：
+
+| 层级 | 触发时机 | 是否调 LLM | 处理对象 | 保留什么 |
+| --- | --- | --- | --- | --- |
+| **Layer 0 入口限流** | 每次工具返回当下 | 否 | 超长新输出（大于 8 KB 或 200 行） | 首尾预览 + 总行数 + 磁盘原文路径 |
+| **Layer 1 微压缩** | 每次调模型前 | 否 | 距今超过 N 轮的陈旧 `tool_result` | 原始 `tool_call` 参数 + 折叠占位提示 |
+| **Layer 2 水位线结构化摘要** | 达窗口软阈值（如 70%–80%） | 是（单次） | 除最近 4–6 轮外的早期历史区间 | 固定五字段交接摘要 + JSONL 原文不删 |
+| **Layer 3 子上下文隔离** | 遇到广度检索或探索任务 | 独立子会话 | 大量中间读取、试错与筛选过程 | 仅回传结构化结论与证据路径 |
+
+每一层的关键做法如下：
+
+- **Layer 0 入口限流（Tool Output Guard）**：工具返回超过阈值（例如 8 KB 或 200 行）时，直接把完整原文写入 `.agent/outputs/<callId>.log`，只返回前 40 行、后 40 行、总行数以及一句「需要看中间内容请用 `read_file` 按行号读取该路径」。**防爆窗最有效的一步在入口，不在事后。**
+- **Layer 1 微压缩（零模型开销）**：三轮以前读过的某份完整配置文件、五轮以前跑完的构建日志，大概率已经完成了历史使命。用确定性代码把超出最近 N 轮（如 6 轮）的大体积 `tool_result` 替换为极短占位符——例如 `[已折叠：read_file lib/router.ts，原 380 行 / 12.4 KB，如需核对细节可重新读取]`。注意保留 `tool_call` 本身，这样模型仍知道自己查过什么，必要时能立刻重读。
+- **Layer 2 水位线结构化摘要（Structured Compaction）**：当微压缩之后真实输入 Token 仍逼近软阈值（如窗口上限的 75%），保留最近 4–6 轮热上下文不动，把更早的历史区间一次性压缩为一份结构化交接摘要。**关键原则是「原文永不删除」**：在 `JSONL` 账本里追加一条 `compaction_checkpoint` 事件，只是重建后续发送给模型的工作视图，以后随时可以回溯查原话。
+- **Layer 3 子上下文隔离（Subagent Offloading）**：很多重度脏活——比如「把整个仓库里 20 个调用点找出来归纳规律」或者「查五篇文档核对参数差异」——会产生海量中间废料。把它们扔进一个短命的只读子 Agent，子会话用完即抛，主会话只收一份几百字的结构化结论和文件路径列表。这是**最高效的事前压缩**。
+
+下面是我在 Layer 2 中使用的结构化压缩提示词模板，可以直接复制：
+
+```text
+请将以下早期对话压缩为一份供下一轮继续执行的「结构化交接摘要」。
+要求：严格保留事实、文件路径、命令与关键报错原话；禁止泛泛复述过程；
+未知或未验证的事项必须明确标出「未验证」，不要推测补全。
+
+请固定按以下五个小节输出：
+1. 用户目标与硬性禁止项：核心目标、完成标准、明确不能做/不能改的范围。
+2. 已确认的决策与依据：已经拍板的方案、取舍原因、用户已回答的问题。
+3. 精确文件与产物清单：已读关键文件（含关键行号或结论）、已修改/新增/删除的文件路径。
+4. 验证状态与关键报错：已跑过的测试/命令及通过情况；尚未解决的报错原文与定位线索。
+5. 下一步行动清单：按优先级列出接下来要做的具体动作（1–3 项）。
+```
+
+固定这五个字段，比一句「请总结以上对话」可靠十倍——它专门堵住了自由散文总结最容易丢的三样东西：**禁止项、精确路径、报错原文**。
+
+### 3.3 压缩流水线 TypeScript 代码骨架
+
+落实到代码里，有三个细节最决定稳不稳定：
+
+1. **以真实账单为准**：上一轮 API 返回的 `lastInputTokens` 是精确值，只对之后新增的消息做保守字符估算；
+2. **按完整 Turn 原子切分**：切点绝不能落在 `assistant(tool_call)` 和 `tool(tool_result)` 之间，否则主流模型接口会直接报配对错误；
+3. **阶梯式批量压缩**：不要超过 75% 就每轮挤牙膏删两条消息，而是一次性把早期区间压到 35%–45% 的安全水位，为后续几十轮腾出稳定的 KV Cache 前缀。
+
+```ts
+// harness/compactor.ts
+const SOFT_RATIO = 0.75;
+const KEEP_RECENT_TURNS = 5;
+const MICRO_FOLD_MIN_CHARS = 1200;
+
+export async function maybeCompact(ctx: RunContext): Promise<void> {
+  const estimated = ctx.usage.lastInputTokens + estimateDeltaTokens(ctx.messagesSinceLastCall);
+  const softLimit = Math.floor(ctx.model.contextWindow * SOFT_RATIO);
+  if (estimated < softLimit) return;
+
+  // 第一步：零成本微压缩——折叠早期大体积工具结果（保留最近几轮热上下文）
+  const turns = splitIntoAtomicTurns(ctx.messages);
+  const hotStart = Math.max(0, turns.length - KEEP_RECENT_TURNS);
+  foldStaleToolResults(turns.slice(0, hotStart), MICRO_FOLD_MIN_CHARS);
+
+  const afterMicro = countTokensFromTurns(turns, ctx);
+  if (afterMicro < Math.floor(ctx.model.contextWindow * 0.6)) {
+    ctx.messages = turns.flat();
+    return;
+  }
+
+  // 第二步：水位线结构化摘要——把早期完整 Turn 压成单一交接检查点
+  const coldTurns = turns.slice(0, hotStart);
+  const hotTurns = turns.slice(hotStart);
+  if (coldTurns.length === 0) return; // 仅剩热上下文且仍爆窗，交由外层提示用户或拆分任务
+
+  const summary = await ctx.llm.summarize({
+    prompt: STRUCTURED_COMPACTION_PROMPT,
+    transcript: serializeTurnsForSummary(coldTurns),
+  });
+
+  const checkpointMsg: Message = {
+    role: 'user',
+    content: `<compaction_checkpoint>\n${summary}\n</compaction_checkpoint>`,
+  };
+
+  // 原文已在 sessions/*.jsonl 永久保留，这里只替换工作视图并记录检查点偏移
+  await ctx.ledger.append({
+    type: 'compaction_checkpoint',
+    summarizedTurns: coldTurns.length,
+    summary,
+  });
+
+  ctx.messages = [checkpointMsg, ...hotTurns.flat()];
+  ctx.usage.resetEstimate(ctx.messages);
+}
+```
+
+### 3.4 四个高频避坑点
+
+- **切点拆散 `tool_call` / `tool_result` 配对**：一拆散就会触发 `400 Bad Request`（模型 API 要求工具调用 ID 严格成对出现）。封装一个 `splitIntoAtomicTurns`，把一次用户输入到最终回复（或一整批并行工具调用及全部返回）当作不可分割的最小单元。
+- **滑动窗口逐条删头**：每轮都在头部删掉最老的一条消息，听起来很省 Token，实际上**每一轮都会让 Prompt Cache 命中率直接归零**，反而更贵更慢。宁可攒到软阈值一次性批量压缩，也不要轮轮抖动前缀。
+- **自由散文式总结**：写出一大段「我们讨论了方案并排查了几个问题」几乎等于失忆。必须用固定 Schema 锁住禁止项、修改路径与验证状态。
+- **连续套娃压缩失真**：一条对话触发第 4、第 5 次摘要后，细节肯定会逐层风化。**长期权威状态绝不能只靠摘要接力，而必须落盘成明确的文件**——这就自然引出了第三根柱子：长程任务处理。
+
+---
+
+## 4. 第三根柱子：长程任务处理——跑得久、断得了、不跑偏
+
+当你希望 Agent 替你连续工作两小时——比如重构十个模块、迁移一整批文档、或者跑完一套跨多份表格的数据核对与生成——仅仅有「好循环 + 上下文压缩」还不够。
+
+### 4.1 为什么把 `max_steps` 调大到 500 依然跑不完长任务
+
+盲目调大单轮步数上限，往往会撞上四种典型失控：
+
+1. **目标漂移与提前宣称完成**：跑着跑着注意力被局部报错吸走，忘了最初需求；或者改完 3 个文件就乐观地总结「全部重构完成」。
+2. **原地死循环（Doom Loop）**：同一个报错修了五次，每次改回几乎一样的写法，空转烧光预算。
+3. **跨会话与崩溃断层**：进程重启、网络中断、或者笔记本合盖休眠，前面两小时的推进轨迹全没了，新会话只能从头猜。
+4. **无基线的不可逆副作用**：一口气改了二十个文件还没提交检查点，中间改崩了想回滚，发现连哪一行原本是好的都分不清。
+
+长程任务的解题思路，其实只有一句话：**把任务的「状态机」从对话记忆里剥离出来，搬到磁盘工作台上；让单次 Agent 会话变成随时可丢弃、可重启的短命执行工人。**
+
+### 4.2 状态从「对话记忆」迁到「磁盘工作台」
+
+每启动一个超过 15 分钟的长程任务，先在 `workspace/tasks/<task-id>/` 下建好三份人机可读的工件：
+
+- **`SPEC.md`（只读任务契约）**：写清任务目标、影响范围、明确禁止项、以及机械可验证的完成标准。执行过程中 Agent 无权擅自篡改这份契约（防止它偷偷降低验收标准好交差）。
+- **`PLAN.json`（结构化子任务状态机）**：把大任务拆成粒度均匀的小切片，状态只允许四种：`pending`、`in_progress`、`blocked`、`verified`。每一项都绑定具体的验证命令或检查条件：
+
+```json
+{
+  "taskId": "migrate-search-cache",
+  "branch": "agent/migrate-search-cache",
+  "globalVerify": "pnpm typecheck && pnpm build",
+  "items": [
+    {
+      "id": "T1",
+      "title": "为 /api/search 增加缓存响应头与收敛 Netlify-Vary",
+      "status": "verified",
+      "verify": "pnpm typecheck",
+      "commit": "a1b2c3d"
+    },
+    {
+      "id": "T2",
+      "title": "补充源图片 Cache-Control 配置",
+      "status": "in_progress",
+      "verify": "node scripts/check-headers.mjs",
+      "commit": null
+    },
+    {
+      "id": "T3",
+      "title": "实测本地响应头并输出变更报告",
+      "status": "pending",
+      "verify": "pnpm build",
+      "commit": null
+    }
+  ]
+}
+```
+
+- **`PROGRESS.md`（追加式交接账本）**：每一棒结束时追加 5–10 行紧凑交接记录——本棒完成了什么、验证结果如何、踩到了什么坑、下一棒应该先看哪个文件。新开会话读它只需几百 Token，就能瞬间接上上下文。
+
+### 4.3 双阶段工作流：Initializer + Fresh-Context Worker
+
+把长程任务拆成「启动规划」和「切片接力」两个阶段——前者只跑一次，后者反复用干净上下文跑完所有切片：
+
+<Steps>
+  <Step>
+    **冷启动自定位（每棒开始）**
+
+    新开一个干净上下文的 Worker，不带上一棒的冗长历史。第一步固定只读四样东西：`SPEC.md`、`PLAN.json`、`PROGRESS.md` 以及 `git status / git log -n 5`，快速建立当前准确世界观。
+  </Step>
+  <Step>
+    **只领一个子任务执行**
+
+    从 `PLAN.json` 中挑出第一条 `pending`（或上次未收尾的 `in_progress`）任务，明确本棒只做这一件，禁止顺手大改相邻模块。
+  </Step>
+  <Step>
+    **硬性自验证**
+
+    执行该子任务绑定的 `verify` 命令或检查脚本。**没有真实通过的验证证据，绝不允许把状态改成 `verified`。**
+  </Step>
+  <Step>
+    **提交检查点并更新账本**
+
+    验证通过后立刻 `git commit` 保存可回滚基线，把 commit SHA 写回 `PLAN.json`，并在 `PROGRESS.md` 末尾追加本棒结论与下一棒提醒。
+  </Step>
+  <Step>
+    **重置上下文无损交接**
+
+    结束当前 Worker 会话，丢弃本棒过程中堆积的所有临时读档与试错噪声。如果 `PLAN.json` 还有剩余任务，外层调度器再拉起下一棒全新上下文的 Worker 接力。
+  </Step>
+</Steps>
+
+这套设计最妙的地方在于：**哪怕总任务需要跑 40 轮切片，每一棒 Worker 看到的永远是清爽、高信噪比的开局上下文**——从根源上避开了超长会话的「套娃压缩失真」。
+
+### 4.4 长程任务的五道工程护栏
+
+为了让 Agent 真的能「在你离开屏幕的时候安心跑」，外层调度器必须兜住五道护栏：
+
+1. **预算三件套（单步数 / 总费用 / 墙钟时间）**：单棒限制 `maxSteps`（例如 30 步），整任务限制总 Token 成本与最大墙钟时长（例如 45 分钟）。任一项触顶自动停在安全断点并汇报已验证进度，而不是硬烧到天亮。
+2. **死循环检测器（Doom-Loop Detector）**：记录最近 N 次工具调用的归一化签名（工具名 + 参数哈希）以及报错文本指纹。如果同一动作或同一报错连续出现 **3 次**，立刻向循环注入强制换路提示；连续两轮仍无进展，就把当前子任务标为 `blocked` 并挂起等人，绝不原地打转。
+3. **幂等与可回滚边界**：长程任务一律跑在独立 Git 分支上，每过一个切片提交一次基线；如果任务涉及跑不可信代码、装复杂系统依赖、操作 Docker 或做破坏性实验，最好把执行面直接隔离到随开随扔的云端微虚拟机里（详见[深度解析 InstaBox（instabox.sh）](/blogs/deep-dive-instabox-sh)）。
+4. **失败分级分流**：不是所有报错都要叫醒人，也不是所有报错都能让模型死磕。拆成三类分别处理——瞬时网络波动与 `429/5xx` 自动指数退避重试；普通工具报错与测试失败交给模型自修；权限不足、密钥缺失或 `SPEC.md` 需求歧义立刻挂起等人拍板。
+5. **完成门禁（Completion Gate）**：最关键的底线——**谁宣布任务完成，不能由模型说了算**。只有当 Harness 亲手校验 `PLAN.json` 里所有子任务都已 `verified`、且 `globalVerify` 全局命令返回退出码 `0` 时，才放行进入最终 `completed` 状态。
+
+### 4.5 外层调度器 `runLongTask` 代码骨架
+
+把上面所有机制串在一起，外层长程调度器的核心代码其实同样克制清晰：
+
+```ts
+// harness/checkpoint.ts
+export async function runLongTask(taskDir: string, deps: TaskDeps): Promise<TaskOutcome> {
+  const startedAt = Date.now();
+  const plan = await loadPlan(taskDir);
+
+  while (Date.now() - startedAt < deps.budget.maxWallClockMs) {
+    const nextItem = plan.items.find((i) => i.status === 'in_progress' || i.status === 'pending');
+
+    // 所有切片完成时，仍须通过全局完成门禁（Completion Gate）
+    if (!nextItem) {
+      const gate = await runShellCheck(plan.globalVerify, deps.workDir);
+      if (gate.exitCode === 0) return { status: 'completed', plan };
+      await appendProgress(taskDir, `全局门禁未通过：\n${gate.tail}`);
+      // 派发修复切片或交人工处理
+      return { status: 'needs_attention', reason: 'GLOBAL_GATE_FAILED', detail: gate.tail };
+    }
+
+    if (deps.usage.total >= deps.budget.maxTotalTokens) {
+      return { status: 'paused', reason: 'TOTAL_BUDGET_REACHED', nextItem: nextItem.id };
+    }
+
+    nextItem.status = 'in_progress';
+    await savePlan(taskDir, plan);
+
+    // 每一棒都用全新干净上下文启动，只读取磁盘三件套 + 当前切片
+    const workerCtx = createFreshWorkerContext(taskDir, nextItem, deps);
+    const result = await runAgentTurn(workerCtx);
+
+    if (result.status === 'blocked' || result.status === 'aborted') {
+      nextItem.status = 'blocked';
+      await savePlan(taskDir, plan);
+      await appendProgress(taskDir, `${nextItem.id} 挂起（${result.status}）：${result.finalText}`);
+      return { status: 'needs_attention', reason: result.status, nextItem: nextItem.id };
+    }
+
+    // 机械验证切片结果，通过后再打检查点 commit
+    const check = await runShellCheck(nextItem.verify, deps.workDir);
+    if (check.exitCode === 0) {
+      const sha = await gitCommitCheckpoint(deps.workDir, `checkpoint(${nextItem.id}): ${nextItem.title}`);
+      nextItem.status = 'verified';
+      nextItem.commit = sha;
+      await savePlan(taskDir, plan);
+      await appendProgress(taskDir, `${nextItem.id} 已验证通过并提交（${sha}）`);
+    } else {
+      const loopHit = deps.doomLoop.recordFailure(nextItem.id, check.fingerprint);
+      if (loopHit) {
+        nextItem.status = 'blocked';
+        await savePlan(taskDir, plan);
+        await appendProgress(taskDir, `${nextItem.id} 连续重复失败，已挂起等待人工介入`);
+        return { status: 'needs_attention', reason: 'DOOM_LOOP', nextItem: nextItem.id };
+      }
+      await appendProgress(taskDir, `${nextItem.id} 验证未通过，准备下一棒重试：\n${check.tail}`);
+    }
+  }
+
+  return { status: 'paused', reason: 'WALL_CLOCK_LIMIT' };
+}
+```
+
+到这里，三根支柱就彻底咬合在了一起：**`runLongTask` 负责外层状态机、切片交接与验收门禁；`runAgentTurn` 负责单棒里的循环、权限与工具自修复；`maybeCompact` 负责单棒一旦拉长时的窗口瘦身与缓存保护。**
+
+---
+
+## 5. 从 0 到 1 的四阶段演进路线
+
+真正动手时，千万别试图在一个周末把上面所有模块一口气写全。按这四个阶段推进，每一阶段都能立刻用起来：
+
+<Steps>
+  <Step>
+    **阶段一：先跑通 300 行最小 Harness**
+
+    只写 `loop.ts`、3 个基础工具（读文件、改文件、受限 Shell）、三档权限确认和 `sessions/*.jsonl` 日志。能稳定帮你完成一次真实的代码修改或文档整理，就算过关。
+  </Step>
+  <Step>
+    **阶段二：补上入口限流、缓存布局与分层压缩**
+
+    当你第一次撞见「输出爆炸」或「聊到 20 轮开始变慢」，立刻加上 Layer 0 大输出落盘、四段式缓存友好 Prompt 布局、Layer 1 微压缩与 Layer 2 结构化摘要。
+  </Step>
+  <Step>
+    **阶段三：长出长程任务状态机与完成门禁**
+
+    开始交付跨小时的任务时，再引入 `SPEC.md / PLAN.json / PROGRESS.md` 三件套、Fresh-Context Worker 切片接力、死循环检测器与全局完成门禁。
+  </Step>
+  <Step>
+    **阶段四：沉淀只属于你的 Personal Layer**
+
+    从 `sessions/*.jsonl` 的历史纠偏记录里淘金，把高频规则沉淀为精简的 `MEMORY.md`、按需加载的 Skills，再接上自己习惯的消息入口或定时触发器——提醒一句，顺序一定要先修好单任务闭环，再上无人值守定时触发（参考[让自动化不「惊喜」](/blogs/automation-without-surprises)）。
+  </Step>
+</Steps>
+
+---
+
+## 6. 复盘：自建个人 Agent 与现成产品如何取舍
+
+聊了这么多从零搭建，其实最后也要保持清醒：**不是每个人都需要自己写一套 Harness 当主力日常工具。** 两者的定位更适合这样取舍：
+
+| 维度 | 直接用成熟产品（WorkBuddy / Claude Code 等） | 自建极简个人 Agent Harness |
+| --- | --- | --- |
+| 启动成本 | 开箱即用，当天就能干活 | 需要自己花 1–2 个周末打磨与排障 |
+| 生态与打磨度 | 桌面/UI、连接器、压缩与权限细节高度成熟 | 极简轻巧，只覆盖自己真正需要的能力 |
+| 可控性与定制上限 | 受限于产品开放的插槽（Skills/MCP/钩子） | 循环、压缩策略、门禁、账本全归自己掌控 |
+| 适合谁 | 想最快解决手头办公与研发任务的绝大多数人 | 想吃透 Agent 底层机制、或有强定制流程的折腾党 |
+
+但亲手理解甚至搭建过一遍 Harness 之后，就算你平时主力依然用 WorkBuddy，你的用法也会立刻拉开差距：
+
+- 你会主动避免一次性塞进几十个无用工具 Schema，给窗口省下宝贵的信噪比；
+- 你会懂得把长任务拆成带机械验收标准的 `SPEC / PLAN / PROGRESS` 小切片，而不是对着一个已经聊烂了的窗口反复祈祷它别忘事；
+- 你会在每次纠正后把确定性检查推回脚本、类型或 lint，把真正需要判断力的部分留给模型；
+- 你会明白什么时候该直接开一个干净的新窗口交接，什么时候该把广度检索丢给子 Agent 隔离噪声。
+
+工具会一轮轮迭代，但这三根工程支柱——**可控的 Harness 循环、克制的分层压缩、落盘可验证的长程状态机**——在很长一段时间里都会是 AI Agent 最耐用的基本功。
+
+<Callout title="说明">
+文中 TypeScript 代码为便于理解而提炼的核心架构骨架，省略了具体模型 SDK 适配、JSON Schema 校验、日志落盘原子写与鉴权细节。实际落地时，请结合你选用的模型接口协议与本地安全边界补齐异常处理后再接入日常工作流。
+</Callout>
+
+### 继续读
+
+- [上下文才是真正的提示词](/blogs/context-is-the-real-prompt)
+- [先修好循环，再接触发器：土豆姐 poteto 的 AI Agent 工程观](/blogs/poteto-ai-agent-views)
+- [深度解析 InstaBox（instabox.sh）：给 AI Agent 一台随开随扔的云端电脑](/blogs/deep-dive-instabox-sh)
+- [让自动化不「惊喜」：我给定时任务加的四道保险](/blogs/automation-without-surprises)
+- [上下文工程](/docs/methods/context) · [记忆与知识管理](/docs/methods/memory) · [多 Agent 协作](/docs/methods/agents)
