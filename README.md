@@ -37,6 +37,10 @@ pnpm build
 - 已提供 `/sitemap.xml`、`/robots.txt`、`/opengraph-image`（OG 图）、规范链接与 OpenGraph/Twitter 卡片，以及 `WebSite`、`TechArticle`、`BlogPosting`、`BreadcrumbList`、`FAQPage` 等 JSON-LD 结构化数据。
 - 面向 AI 检索的 `/llms.txt`（目录与可引用摘要）与 `/llms-full.txt`（全文）会根据 MDX 内容自动生成。
 
+## Markdown 中文加粗兼容
+
+`source.config.ts` 注册了 `lib/remark-cjk-emphasis.ts`，在解析前按 CommonMark flanking 规则规范化 `**...**` 两侧的空格，解决中文标点（如 `称为**「加粗」**`、`**「加粗」**描述`）导致加粗失效或跨段错配的问题；对文档与博客全部生效。
+
 ## 公众号引流
 
 `components/wechat-cta.tsx` 提供全站统一的「关注公众号：认知凤凰社」卡片（支持一键复制名称），已嵌入首页、博客列表、文章页末尾与每篇文档页底部；公众号名称统一维护在 `lib/site.ts` 的 `wechat` 字段。
