@@ -1,0 +1,272 @@
+---
+title: 深度解析 InstaBox（instabox.sh）：给 AI Agent 一台随开随扔的云端电脑
+description: 当 AI Agent 开始自己跑 Docker、改配置、点浏览器，你敢把主力笔记本全权交给它吗？从 Firecracker 微虚拟机、代理注入式密钥、秒级 Fork 到多系统模板与实操工作流，系统拆解 instabox.sh 的工程设计、竞品差异与使用边界。
+date: 2026-12-28
+author: Neonity
+tags: [InstaBox, AI Agent, 云沙盒, 开发工具]
+---
+
+用过一阵子 AI Coding Agent 的人，迟早会撞上同一个两难问题：**放权怕炸本机，不放权效率归零。**
+
+Agent 真正能替你省时间的时刻，往往需要它自己装依赖、起 Docker、改环境变量、跑测试、开浏览器点页面。如果每敲一条命令都要你肉眼审核点一次「允许」，它就退化成了打字机；可如果你直接把跳过权限校验的开关打开，心里又会一直打鼓——万一哪次提示词注入或者误判，删了不该删的目录、把 `.env` 里的密钥打进了日志怎么办？
+
+传统解法各有别扭：买台常规云服务器（VPS），开机慢、镜像自己装、不用了还得记着关机；用纯代码解释器沙盒，只能跑一段 Python 或 JS，碰不了 Docker、系统服务和图形桌面。
+
+**InstaBox（`instabox.sh`）**（由 InsForge 打造）瞄准的正是这个夹缝：它把「整台秒级启停、带持久化磁盘和桌面浏览器的隔离虚拟机」封装成一套面向程序与 Agent 的基础设施。用下来你会发现，它不是把旧式 VPS 换了个界面，而是围绕 Agent 的真实行为模式，重新设计了执行边界、密钥注入、状态复制与控制接口。
+
+> **一句话总纲**：InstaBox 不是把旧式 VPS 换个壳，而是把「整台秒级启停的隔离虚拟机」变成 AI Agent 的默认运行边界——让 Agent 在盒子里放开手脚，同时把密钥、状态、并发和成本牢牢关在护栏内。
+
+---
+
+## 目录
+
+1. [InstaBox 到底是什么？它解决的真问题](#1-instabox-到底是什么它解决的真问题)
+2. [六个最值得深挖的工程设计](#2-六个最值得深挖的工程设计)
+3. [五分钟实操：四条最常用的真实工作流](#3-五分钟实操四条最常用的真实工作流)
+4. [横向对比：InstaBox 与 E2B、Daytona、Modal、Codespaces](#4-横向对比instabox-与-e2bdaytonamodalcodespaces)
+5. [定价模式与六个容易踩的工程边界](#5-定价模式与六个容易踩的工程边界)
+6. [和本地 Agent（如 WorkBuddy）怎么分工？](#6-和本地-agent如-workbuddy怎么分工)
+7. [结语](#7-结语)
+
+---
+
+## 1. InstaBox 到底是什么？它解决的真问题
+
+在 InstaBox 的语义里，每个沙盒叫作一台 **box**。一台默认创建出来的盒子（模板名 `agent-browser`，控制台里显示为 `standard`）配置非常实在：
+
+- **完整隔离的微虚拟机**：基于 Firecracker microVM，冷启动只需数秒，从暂停状态唤醒不到一秒；拥有独立内核、完整的 systemd 与免密 `sudo`。
+- **双盘分离结构**：16 GiB 系统根盘加 20 GiB 持久化 `/data` 盘，`HOME` 默认落在 `/data/home`——系统与工作数据边界清楚。
+- **开箱即用的研发与 Agent 工具链**：Debian 13（amd64），预装 `git`、`gh`、Node.js 22（npm / pnpm / Yarn）、Bun、Python 3.13（venv / pip / uv）、Go、Rust、C 工具链、免 sudo 的 Docker，以及 Claude Code、Codex、OpenCode。
+- **自带图形桌面与 Chromium**：默认配好 VNC 桌面和浏览器，不只是能跑命令，还能直接支撑端到端 UI 验收和 Computer Use 场景。
+
+把四类常见执行环境摆在一起，就能看清它填补的生态位：
+
+| 维度 | 本机主力电脑 | 传统云服务器 VPS | 纯代码解释器容器 | InstaBox 云沙盒 |
+| --- | --- | --- | --- | --- |
+| 隔离与安全边界 | 弱（与个人文件混居） | 强（但默认常驻不销毁） | 强（但权限受限） | **强（虚拟机即边界，盒内可放权）** |
+| 环境完备度 | 高（但易被污染） | 需自行配置安装 | 低（无完整 systemd/Docker/GUI） | **高（全工具链 + Docker + 桌面）** |
+| 启停与复制效率 | 无法随时回滚整机 | 分钟级，克隆流程重 | 毫秒级 | **秒级启停、秒级 Fork、活体快照** |
+| 闲置成本 | 无额外账单 | 持续计费 | 按调用计费 | **自动休眠保内存，仅留存储费用** |
+
+核心思路就一句：**把虚拟机本身当成安全边界**。在盒子里面，Agent 可以大胆执行命令、装系统包、启容器、开浏览器自测；在盒子外面，你能控制它能访问哪些密钥、什么时候休眠、随时克隆出分身或者一键销毁。
+
+---
+
+## 2. 六个最值得深挖的工程设计
+
+市面上做「云端沙盒」的项目不少，InstaBox 真正让人眼前一亮的，是它在六个容易被忽略的工程细节上做得很彻底。
+
+### 2.1 代理注入式 Org Secrets：能调用 API，却偷不走密钥
+
+把 `ANTHROPIC_API_KEY`、`OPENAI_API_KEY` 或 `GH_TOKEN` 直接塞进沙盒环境变量，是所有云沙盒最头疼的安全隐患——只要盒内代码打印一次 `env`、遭遇一次提示词注入，或者有人把磁盘打成了快照，真实密钥就外泄了。
+
+InstaBox 的 **Org Secrets** 走的是「出站代理替换」方案：
+
+- 你在组织层面设置密钥时，必须明确绑定允许发送的 HTTPS 域名（`--host api.example.com` 或快捷参数 `--ai anthropic|openai|gemini|openrouter`）；
+- 盒子内部拿到的永远只是一个**占位符**，磁盘上、环境变量里、快照里都不存在真实值；
+- 只有当盒内程序发起 443 端口的 HTTPS 请求、且目标域名落在白名单内时，出站代理才会把请求头里的占位符替换成真实凭据。
+
+这套设计连 HTTP Basic Auth 都做了适配（配合 `gh auth setup-git` 就能在盒内完成 `git clone` / `push` 而不落地真实 Token）。当然，它也有明确边界：不覆盖数据库密码、私钥和需要本地签名哈希的凭据；Gemini 密钥必须走 `x-goog-api-key` 请求头而非 URL 参数；另外 **HTTP/3（QUIC，UDP 443）会绕过代理**，用 Playwright/Puppeteer 启动 Chromium 时需要加上 `--disable-quic`。
+
+### 2.2 完整的状态生命周期：五种机制各司其职
+
+很多人容易把「停止、暂停、快照、克隆」混为一谈，InstaBox 把这层语义拆得非常干净：
+
+| 操作 | 保留内存/进程 | 保留磁盘 | 典型用途 |
+| --- | --- | --- | --- |
+| `stop` / `start` | 否 | 是 | 结束进程、彻底冷启动（如切换内核或释放资源） |
+| `suspend` / `resume`（含闲置自动休眠） | **是** | 是 | 省钱保现场，默认闲置 30 分钟休眠，访问可自动唤醒 |
+| `snapshot save` | 否 | 是 | **运行中活体打磁盘快照**（GPU 盒需先停机），留作基线镜像 |
+| `fork`（`clone`） | 否 | 是 | 宿主机侧几秒内克隆 1–5 台同状态盒子，适合并行试错 |
+| `snapshot import` | 否 | 是 | 把任意 `linux/amd64` OCI/Docker 镜像转为完整虚拟机快照 |
+
+其中两个细节格外实用：一是 `instabox snapshot files <snap> /etc` 可以在**不启动任何机器**的情况下直接浏览快照根盘；二是 `fork` 不需要走漫长的导出导入快照链路，而是直接在宿主机上复制磁盘并在几秒内拉起副本——你想让三个 Agent 分别试三套重构方案，一条 `instabox fork work --name try --count 3` 就铺好了三张独立桌面。
+
+### 2.3 真正 Agent-Native 的控制面
+
+不少云平台只是给人类准备了一个网页控制台，再顺手套层简陋 CLI。InstaBox 反过来，几乎每个 CLI 细节都按「调用方就是程序或 AI Agent」的标准写的：
+
+- **无人值守自主认领**：`instabox login --agent` 可以让没有浏览器的 Agent 自己生成 24 小时有效的认领页（`dashboard.instabox.sh/claim`），由人工在手机或电脑上核对权限范围后批准发放 API Key；
+- **严格契约化输出与退出码**：管道调用时列表与状态命令自动切换为 JSON（`instabox ls | jq`），错误也按统一结构输出；退出码严格区分 `2`（参数错误）、`3`（鉴权失败）、`4`（不存在）、`5`（配额/规格限制）、`6`（创建超时）和 `75`（容量不足或宿主机暂不可达，可退避重试）；
+- **一次性任务原语 `instabox run`**：自动建盒、推送 git 未忽略文件、执行命令、退出时自动删盒（即便失败或 Ctrl-C 中断），还带服务端 `deleteAt` 兜底防止孤儿机器一直计费；
+- **盒内代理编排 `instabox agent`**：能以结构化 JSON 事件流直接驱动盒内的 Claude Code 或 Codex 会话（`prompt`、`events -f`、`steer`、`interrupt`）；
+- **自描述与生态接入**：每台新盒子启动后会自动在 `HOME` 生成 `MACHINE.md` 和 `AGENTS.md` 说明自身规格与持久化规则；同时提供官方 MCP 服务（`instabox mcp init`）与一键安装 Skills（`npx instabox@latest skills install -y`）。
+
+### 2.4 不止 Linux：多系统模板、Devcontainer 与 GPU
+
+除了默认的 `agent-browser`，官方模板和规格覆盖了几种很有意思的刚需场景：
+
+| 模板 / 能力 | 核心特点 | 适用场景 |
+| --- | --- | --- |
+| `agent-browser`（默认） | Debian 13 + 全工具链 + Docker + 桌面与 Chromium | 通用开发、Web 验证、Agent 沙盒 |
+| `android`（**Free 可用**） | Android 14 容器直跑在沙盒内核上，免笨重模拟器，`adb` 约 20 秒就绪 | 安卓 APK 安装与界面测试（x86_64，无 GMS） |
+| `omarchy`（**Free 可用**） | Arch Linux + Hyprland（Wayland）桌面，用 `pacman` 管理 | 偏好 Arch / 桌面自动化测试 |
+| `t3` | 同 `agent-browser` 工具链，预装 T3 Code 服务端（3774 端口） | 搭配 T3 Code 客户端远程驱动 |
+| `macos`（Pro 及以上） | 整台物理 Mac 租赁，**24 小时最低租期**，不支持暂停与 Linux Secrets | iOS / macOS 专属构建与验证 |
+| GPU 沙盒 | NVIDIA L4 / A100 / H100 等按秒计费，预装 CUDA 与 PyTorch | 模型微调、推理与重计算 |
+
+另外，它的 `instabox create --devcontainer` 无需在盒内安装 Dev Containers CLI，就能直接解析仓库里的 `devcontainer.json`，推送代码、写入环境变量、补齐缺失特性并按序跑完生命周期脚本。
+
+### 2.5 共享卷、端口暴露与 Standard Webhooks
+
+多台盒子协作时，文件和数据怎么流转？InstaBox 给出了三块拼图：
+
+- **工作区共享卷 `/insta_volume`**（付费版内置，原名 `/insta_drive`，上限 500 GiB / 100 万文件）：适合存放数据集、模型权重和跨盒构建产物，也支持用 `instabox volume mount` 挂到本机（Apple Silicon Mac / Linux）。但要记住三条限制：**写入是异步后台上传的（删盒前务必先 `sync /insta_volume`）、无文件锁（后写覆盖）、不适合放数据库或 Docker 数据目录**。
+- **公网端口与私有隧道**：`instabox port publish work 3000` 会直接给出公网 HTTPS 预览地址（请求命中还能唤醒闲置休眠的盒子）；加 `--tcp` 可以通过 TLS/SNI 暴露 Postgres 或 Redis；只想本机调试则用 `port-forward`。
+- **Standard Webhooks**：通过 `instabox webhooks create` 订阅 `sandbox.started`、`sandbox.suspended`、`sandbox.error`、`snapshot.created` 等生命周期事件，带 HMAC-SHA256 签名，彻底告别死循环轮询。
+
+### 2.6 与现有开发流打通：搬仓库、跑 CI、接 ADE
+
+它甚至把「怎么让你真的迁进去」也做成了配套工具链：
+
+- **本地项目无损搬家（`instabox-move-repo` Skill）**：会把主仓库、未提交改动、stash、全部 `git worktree` 以及对应的 Claude Code / Codex 对话历史（自动把本地路径重写为盒内路径）一起搬进云盒，同时自动剔除 `node_modules`/构建产物和未跟踪的 `.env`，最后按锁文件安装依赖。
+- **GitHub Actions CI**：绑定 GitHub App 后，把工作流里的 `runs-on:` 改成 `instabox-medium`（4 vCPU / 8 GiB）等标签，每个 Job 就会在干净的 Ubuntu 24.04 沙盒里运行并在结束时销毁。
+- **ADE 客户端联动**：通过官方桌面工具 [InstaADE](https://github.com/InsForge/instaADE/releases/latest) 可以一键将 T3 Code、Orca、cmux、Paseo 等客户端连到云盒上，免去手配 SSH Token。
+
+---
+
+## 3. 五分钟实操：四条最常用的真实工作流
+
+下面四条命令序列覆盖了日常 80% 的用法，全部来自官方 CLI 契约：
+
+<Steps>
+  <Step>
+    **极速起盒并预览 Web 服务**
+
+    想先零成本体验可以直接跑 `npx instabox@latest sh`（设备码登录，SSH 也能用）。常规开发建议先登录再命名建盒：
+
+    ```bash
+    instabox login
+    instabox create --name work
+    instabox ssh work
+    # 盒内启动服务后，在本地生成公网 HTTPS 地址
+    instabox port publish work 3000
+    ```
+  </Step>
+  <Step>
+    **一次性干净环境跑测试（用完即毁）**
+
+    适合本地改动合并前在干净 Linux 里复核一遍，或接在非 GitHub Actions 的 CI 里：
+
+    ```bash
+    instabox run --push . --timeout 10m -- 'pnpm install --frozen-lockfile && pnpm test'
+    ```
+  </Step>
+  <Step>
+    **保存基线快照 + 三路并行 Fork**
+
+    依赖装好、数据铺完之后存个快照，以后让多个 Agent 分支各自试错、互不污染：
+
+    ```bash
+    instabox snapshot save work --name base-ready
+    instabox fork work --name exp --count 3
+    ```
+  </Step>
+  <Step>
+    **用代理注入密钥 + 接入本地 AI 客户端**
+
+    把模型 Key 存进组织级 Secrets，并给 Claude Code / Cursor / Codex / Antigravity 装上 MCP 与 Skills：
+
+    ```bash
+    instabox secrets set ANTHROPIC_API_KEY --ai anthropic
+    instabox create --name app --secrets ANTHROPIC_API_KEY
+    npx instabox@latest skills install -y
+    instabox mcp init claude   # 或 cursor / codex / opencode / antigravity
+    ```
+  </Step>
+</Steps>
+
+---
+
+## 4. 横向对比：InstaBox 与 E2B、Daytona、Modal、Codespaces
+
+放到整个云沙盒赛道里看，InstaBox 的差异化非常清晰：
+
+| 维度 | InstaBox | E2B | Daytona | Modal | GitHub Codespaces |
+| --- | --- | --- | --- | --- | --- |
+| 核心定位 | 给 Agent 的完整云端电脑 | 面向 AI 产品的代码解释器沙盒 | 可自托管的开发工作区与沙盒 | Serverless Python 与 GPU 算力 | 面向人类开发者的云端 VS Code |
+| 底层隔离 | Firecracker microVM / 完整 OS | Firecracker microVM | 容器为主（可选 Kata/Sysbox） | gVisor 容器 | 独立 VM / Devcontainer |
+| 桌面与多系统 | **Linux + 桌面、Android、Omarchy、macOS** | Linux（另提供桌面沙盒） | Linux、Windows、macOS | Linux 镜像 | Linux |
+| 状态与密钥特色 | 活体快照、秒级 Fork、OCI 导入、**代理级 Secrets** | 亚秒级暂停/恢复与 Fork | Fork、快照、支持 BYOC 自托管 | 文件系统/内存快照、生态联动 | Git 持久卷、GitHub Secrets |
+| 首要交互入口 | CLI、REST API、SDK、MCP、Skills | Python/TS SDK、CLI | CLI、SDK、REST API | Python SDK / 装饰器 | GitHub UI、VS Code |
+
+按场景选，其实一点都不纠结：
+
+- 想给 Agent 一台**自带浏览器、Docker、多系统模板与代理级密钥护栏**的「完整云电脑」→ 选 **InstaBox**；
+- 正在做 AI SaaS 产品底层、需要极简 Python/TS SDK 调起亚秒级代码解释器 → 选 **E2B**；
+- 有强私有化部署、自建云或 BYOC 诉求 → 选 **Daytona**；
+- 工作流以重度 Python 数据管道、大模型训练与 GPU Serverless 编排为核心 → 选 **Modal**；
+- 主要用户是人类工程师、需要深度绑定 GitHub PR 与 VS Code 生态 → 选 **GitHub Codespaces**。
+
+---
+
+## 5. 定价模式与六个容易踩的工程边界
+
+### 分层定价速览
+
+InstaBox 采用「月费含等额用量额度 + 活跃时长按秒计费，暂停/停止仅计存储」的模式（以下据官方公开信息整理，实时报价请以 `instabox.sh` 为准）：
+
+| 套餐 | 月费 | 规格上限 / 并发 | 持久盘 / 快照 / 流量 | 额外能力 |
+| --- | --- | --- | --- | --- |
+| **Free** | `$0` | 1 台，4 vCPU / 8 GiB | 20 GiB 盘 / 5 快照 / 100 GiB 出站 | 支持 `agent-browser`、`android`、`omarchy` 等指定模板 |
+| **Pro** | `$20`（含 `$20` 额度） | 100 并发，最高 8 / 16 | 200 GiB 盘 / 无限快照 / 1 TiB | 解锁 `/insta_volume`、弹性规格、macOS/Windows、无冷却期 |
+| **Builder** | `$100`（含 `$100` 额度） | 200 并发，最高 16 / 32 | 1 TiB 盘 / 无限快照 / 5 TiB | 更高并发与启动配额 |
+| **Team** | `$500`（含 `$500` 额度） | 最高 32 / 64 | 5 TiB 盘 / 无限快照 / 50 TiB | 优先支持与 SLA |
+
+超出月度额度后，通用计算参考单价约 `$0.004 / vCPU·小时`、`$0.00225 / GiB·小时`，GPU 按秒计费（如 L4 约 `$0.64/h`、A100 约 `$2.09/h`、H100 PCIe 约 `$3.00/h`）。个人尝鲜用 Free 档就给足 4 核 8 G 且能跑 Android 容器，诚意很足。
+
+### 六个必须提前知道的工程边界
+
+1. **Free 档有单次运行时长上限与冷却期**：免费盒子单次运行 120 分钟起，随活跃使用最高延到 480 分钟；触顶自动休眠后存在默认 5–20 分钟冷却期（连续触发会递增到 60–75 分钟甚至 120–135 分钟）。需要长期常驻或高频跑 CI 必须升到付费版。
+2. **绝不要在盒内乱改系统关键目录权限**：执行 `chmod -R 777` 改到 `/`、`/etc`、`/etc/ssh`、`/etc/instabox`、`/usr`，或删除/重命名默认用户，会导致 `sshd` 拒接平台密钥从而失联。全局装 npm 包请改 prefix 到 `~/.npm-global`。
+3. **分清快照与挂起，并留意落盘凭证**：`snapshot` 只保存磁盘、不保存运行中内存和进程（保现场要用 `suspend`）；虽然代理注入的 Org Secrets 不会落盘，但你在盒内手动登录 `gh`、工具或写进日志的真实凭证依然会被快照完整带走，分享或长期留存前要自查。
+4. **macOS 模板是整机租赁**：至少按 24 小时计费（须显式传 `--accept-24h-minimum`），期间即使关机或删除也计满 24 小时，且不支持暂停和 Linux Org Secrets。
+5. **`exec` 有 600 秒上限与 UTF-8 文本限制**：默认超时 60 秒、最大 600 秒，单流输出截断上限 1 MiB；拷贝大文件或二进制文件千万别用 `exec -- cat`，请用 `push` / `pull` / `cp`（走并发 HTTP API，高延迟实测比 SSH scp/rsync 快数倍）；超长编译请用 `ssh` 或 `exec --background` 配合 `jobs` 命令。
+6. **跨区延迟与数据合规**：机器节点主要位于海外，国内直连时 SSH 交互手感和大文件上传会受 RTT 影响；涉及企业内网访问、客户隐私或数据不出境要求的项目，依然不适合直接把敏感资料放上云盒。
+
+---
+
+## 6. 和本地 Agent（如 WorkBuddy）怎么分工？
+
+读到这儿，不少本站读者会问：我已经有了本地桌面 Agent（例如 WorkBuddy），还需要 InstaBox 吗？
+
+答案是**不冲突，它们刚好互补**：
+
+| 场景特征 | 更适合留在本地（WorkBuddy 等） | 更适合交给云端（InstaBox） |
+| --- | --- | --- |
+| 文件位置与沟通入口 | 文档就在硬盘、消息在微信/企微 | 公开仓库、独立实验、云端构建产物 |
+| 风险与系统副作用 | 整理文档、写报告、分析表格 | 跑不可信代码、装复杂系统依赖、测破坏性脚本 |
+| 环境特殊性 | 普通办公与本地脚本 | 需要干净 Linux、免 sudo Docker、Android 或 GPU |
+| 并行与离线需求 | 人在旁边即时复核 | `fork` 多路并行试错、关掉笔记本后台长跑、跑 CI |
+| 数据合规 | 涉及内网系统或敏感资料不出本机 | 可脱敏的研发与测试负载 |
+
+更顺手的用法是**组合拳**：日常在本地用 WorkBuddy 或 AI IDE 组织意图、沉淀自己的上下文文档与 Skill 资产；一旦遇到「需要干净可回滚环境、要跑完整容器/浏览器/安卓测试、或者想开三台分身并行验证」的活，直接通过 CLI 或 MCP 拉起一台 InstaBox，跑通闭环再把产物拉回来。
+
+这其实正好呼应了[土豆姐 poteto 的 AI Agent 工程观](/blogs/poteto-ai-agent-views)里的那句核心判断：**「工程师的新本职工作其实就是花时间经营环境」**——好环境不仅让 Agent 少犯错，更让你敢真正把「手和眼睛」交给它。
+
+---
+
+## 7. 结语
+
+AI Agent 发展到今天，只卷模型参数已经很难再拉开体验差距了；真正决定一个 Agent 能不能稳定干活的，是**它脚下那块运行环境安不安全、干不干净、好不好复制、能不能自我验证**。
+
+InstaBox 的克制和讲究，体现在它的每一个设计细节里：用微虚拟机划死边界、用代理替换收住密钥、用活体快照与秒级 Fork 鼓励试错、用 JSON 契约和退出码讨好程序而不是只讨好截图。如果你平时已经在重度使用 Claude Code、Codex 或其他 Agent 工作流，强烈建议先用免费额度跑一次 `npx instabox@latest sh` 或 `instabox run`，亲身感受一下「给 Agent 一台随开随扔的云端电脑」有多省心。
+
+<Callout title="说明">
+本文为基于 InstaBox 官方公开资料、CLI 能力说明与个人实践整理的第三方技术解析，非任何官方推广。产品的定价、模板清单、配额限制与功能入口会持续迭代，请以 [instabox.sh](https://instabox.sh) 官网实时说明为准。
+</Callout>
+
+### 参考链接
+
+- [InstaBox 官网与文档](https://instabox.sh)
+- [Android 模板使用指南](https://instabox.sh/docs/android)
+- [GitHub Actions CI 接入说明](https://instabox.sh/docs/use-cases/ci.md)
+- [MCP 接入文档](https://instabox.sh/docs/integrations/mcp.md)
+- [InstaADE 桌面连接工具](https://github.com/InsForge/instaADE/releases/latest)
+
+### 继续读
+
+- [先修好循环，再接触发器：土豆姐 poteto 的 AI Agent 工程观](/blogs/poteto-ai-agent-views)
+- [由浅入深理解 WorkBuddy：从聊天框到工作系统](/blogs/understanding-workbuddy)
+- [新手如何挑选第一个 AI Agent 产品？一份不踩坑的选型指南](/blogs/beginner-guide-choosing-first-ai-agent)
+- [多 Agent 协作](/docs/methods/agents) · [MCP 工具连接](/docs/methods/mcp)
