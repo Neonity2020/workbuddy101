@@ -420,6 +420,23 @@ export function evaluatePromotion(
 本文融合了公开研究与工程界在自进化 Harness 方向上的代表性范式——包括 Darwin Gödel Machine（DGM）、Meta-Harness 以及 RSIBench / RRSI（Regularized RSI）的核心机制——并结合个人与小团队可落地的视角提炼为 TypeScript 架构骨架。文中代码省略了容器编排、文件原子写、API 鉴权与重试细节，实际接入前请务必在独立沙盒与硬预算网关内完成验证。
 </Callout>
 
+### 参考阅读
+
+#### RSI 与自进化 Harness 核心论文与开源
+
+- **Darwin Gödel Machine（DGM）**：*Darwin Gödel Machine: Open-Ended Evolution of Self-Improving Agents*（Sakana AI / UBC，2025）— [arXiv:2505.22954](https://arxiv.org/abs/2505.22954) · [官方博客](https://sakana.ai/dgm/) · [GitHub](https://github.com/jennyzzt/dgm)。用实证基准替代数学自证明，并提出谱系档案库与垫脚石（stepping stones）采样思路。
+- **HyperAgents**：*HyperAgents*（Jenny Zhang 等，Meta，2026）— [arXiv:2603.19461](https://arxiv.org/abs/2603.19461) · [GitHub](https://github.com/facebookresearch/HyperAgents)。DGM 脉络延伸，将元层自我修改过程本身纳入可演化范围，实现元能力跨领域迁移。
+- **Meta-Harness**：*Meta-Harness: End-to-End Optimization of Model Harnesses*（Stanford / MIT / KRAFTON，Yoonho Lee 等，2026）— [arXiv:2603.28052](https://arxiv.org/abs/2603.28052) · [项目页](https://yoonholee.com/meta-harness/) · [GitHub](https://github.com/stanford-iris-lab/meta-harness) · [TerminalBench-2 工件库](https://github.com/stanford-iris-lab/meta-harness-tbench2-artifact)。向 Proposer 开放含全量源码、指标与原始轨迹的文件系统，替代单一标量分数反馈。
+- **RRSI**：*RRSI: Regularized Recursive Self-Improvement of Agent Harnesses*（Peng Xia 等，2026）— [arXiv:2609.24972](https://arxiv.org/abs/2609.24972)。引入时间退火编辑预算、已证伪证据检索、独立 Critic 审查与 Pruner 剪枝消融，抑制进化过拟合与复杂度膨胀。
+- **RSIBench**：*RSIBench: Can AI Agents Improve Their Own Harnesses?*（Yuxuan Zhang 等，2026）— [arXiv:2612.41450](https://arxiv.org/abs/2612.41450)。以 Held-out 盲测验证跨任务泛化能力，揭示执行控制类代码改动优于纯改提示词、训练集过拟合风险与多轮后的平台期规律。
+- **ADAS（奠基工作）**：*Automated Design of Agentic Systems*（Shengran Hu, Cong Lu, Jeff Clune，UBC / Vector Institute，2024）— [arXiv:2408.08435](https://arxiv.org/abs/2408.08435)。在图灵完备的代码空间中定义 Agent 架构，通过 Meta Agent Search 基于历史档案库自动发现新工作流。
+
+#### Harness Engineering 与上下文工程实务
+
+- **Anthropic Engineering**：[Effective harnesses for long-running agents](https://www.anthropic.com/engineering/effective-harnesses-for-long-running-agents) — 拆解 Initializer + Worker 双阶段接力、结构化任务清单、进度账本与 Git 检查点设计。
+- **Anthropic Engineering**：[Effective context engineering for AI agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) — 系统讲解上下文腐化（Context Rot）、按需检索、压缩以及子 Agent 噪声隔离方法。
+- **OpenAI**：[Harness engineering: leveraging Codex in an agent-first world](https://openai.com/index/harness-engineering/) — 总结「给地图而不是百科全书」「用机械不变量约束 Agent」以及「定期垃圾回收对抗熵增」的工程实践。
+
 ### 继续读
 
 - [从 0 搭建个人专属 Agent：Harness 核心框架、上下文压缩与长程任务处理](/blogs/build-personal-agent-from-scratch)
