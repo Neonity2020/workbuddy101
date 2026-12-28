@@ -1,0 +1,53 @@
+---
+title: 关于本站
+description: WorkBuddy 101 的定位、写作原则与更新记录。
+---
+
+**WorkBuddy 101** 是我个人的 WorkBuddy 生态实践笔记。名字里的 `101` 不是「入门课」的意思，而是我给自己定的提醒：把基础功练扎实，比追新功能更重要。
+
+## 写作原则
+
+- **只写自己跑通过的**：不转述未经实践的「最佳实践」。
+- **给出可复制的产出**：提示词、目录结构、清单尽量能直接拿走用。
+- **标注适用边界**：什么情况下这套做法失效，同样值得写下来。
+- **持续修订**：工具在变，页面会跟着更新，而不是留下一堆过期教程。
+
+## 标识与归属
+
+本站为个人实践笔记，非官方站点；使用的 WorkBuddy 徽标归腾讯所有，仅用于标识与本站内容直接相关的 WorkBuddy 生态主题。
+
+## 本站是如何构建的
+
+本站本身就是一个用例：使用 **Fumadocs + Next.js + MDX** 构建，内容目录与侧边栏由 `meta.json` 组织，搜索基于内置的多语言索引（对中文友好）。
+
+<Files>
+  <Folder name="content/docs" defaultOpen>
+    <File name="meta.json" />
+    <File name="index.mdx" />
+    <Folder name="methods">
+      <File name="meta.json" />
+      <File name="context.mdx" />
+    </Folder>
+    <Folder name="use-cases">
+      <File name="meta.json" />
+      <File name="code-review.mdx" />
+    </Folder>
+  </Folder>
+</Files>
+
+新增一页只需要：在对应目录放一个 `.mdx` 文件，并在 `meta.json` 的 `pages` 中加入文件名。
+
+## 本地运行
+
+```bash
+pnpm install
+pnpm dev
+```
+
+打开 `http://localhost:3000` 即可预览；`pnpm build` 用于生产构建。
+
+## 更新记录
+
+| 日期 | 更新 |
+| --- | --- |
+| 2026-12-28 | 站点初版上线：6 个核心方法、6 个实战用例、模板与清单 |

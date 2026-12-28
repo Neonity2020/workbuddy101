@@ -1,0 +1,45 @@
+@import 'tailwindcss';
+@import 'fumadocs-ui/css/ocean.css';
+@import 'fumadocs-ui/css/preset.css';
+
+@theme {
+  --color-fd-primary: #00ac95;
+  --color-fd-ring: #0ec8a9;
+  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.dark {
+  --color-fd-primary: #32e6b9;
+  --color-fd-primary-foreground: #0d0d0d;
+  --color-fd-ring: #32e6b9;
+}
+
+.hero-glow {
+  background-image: radial-gradient(
+      60% 55% at 50% 0%,
+      color-mix(in oklab, var(--color-fd-primary) 16%, transparent),
+      transparent 75%
+    ),
+    radial-gradient(
+      40% 40% at 85% 25%,
+      color-mix(in oklab, var(--color-fd-ring) 10%, transparent),
+      transparent 70%
+    );
+}
+
+.hero-grid {
+  background-image: linear-gradient(
+      to right,
+      color-mix(in oklab, var(--color-fd-border) 55%, transparent) 1px,
+      transparent 1px
+    ),
+    linear-gradient(
+      to bottom,
+      color-mix(in oklab, var(--color-fd-border) 55%, transparent) 1px,
+      transparent 1px
+    );
+  background-size: 48px 48px;
+  mask-image: radial-gradient(ellipse 75% 65% at 50% 25%, #000 20%, transparent 80%);
+}

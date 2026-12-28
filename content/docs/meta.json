@@ -1,0 +1,6 @@
+{
+  "title": "文档",
+  "root": true,
+  "pagesIndex": "index",
+  "pages": ["index", "methods", "use-cases", "templates", "about"]
+}

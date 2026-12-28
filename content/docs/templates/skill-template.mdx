@@ -1,0 +1,79 @@
+---
+title: Skill 骨架
+description: 把固定流程写成可复用 Skill 的最小目录结构与说明模板。
+---
+
+当我决定把一个流程固化下来时，会从下面这份最小骨架开始，而不是一上来写得很复杂。
+
+## 目录结构
+
+<Files>
+  <Folder name="skill-name" defaultOpen>
+    <File name="SKILL.md" />
+    <Folder name="references">
+      <File name="checklist.md" />
+      <File name="examples.md" />
+    </Folder>
+    <Folder name="scripts">
+      <File name="validate.mjs" />
+    </Folder>
+  </Folder>
+</Files>
+
+<Callout title="按需扩展">
+只有真正需要时才建 `references/` 和 `scripts/`。一个 40 行的 `SKILL.md` 往往比一个庞大目录更好维护。
+</Callout>
+
+## `SKILL.md` 模板
+
+```md
+---
+name: skill-name
+description: 一句话说明这个 Skill 做什么、在什么场景下触发。
+---
+
+# <能力名称>
+
+## 何时使用
+- 用户要求「……」或提供「……」时使用；
+- 不适用于「……」场景（交给别的流程）。
+
+## 输入
+- 必需：<例如源文件或链接>
+- 可选：<例如输出格式、时间范围>
+
+## 步骤
+1. <具体动作，说明读什么、做什么>
+2. <具体动作，明确校验点>
+3. <具体动作，产出最终结果>
+
+## 硬性约束
+- 不编造来源中不存在的信息；
+- 缺失信息统一标记「待确认」；
+- 不修改范围外的文件。
+
+## 完成标准
+- <可检查的条件 1>
+- <可检查的条件 2>
+- <需要运行哪条验证命令>
+
+## 参考资料
+- 详细规范见 `references/checklist.md`
+- 输入输出示例见 `references/examples.md`
+```
+
+## 写得好的 Skill 与写得差的 Skill
+
+| 维度 | 好用 | 容易失效 |
+| --- | --- | --- |
+| 触发条件 | 列出具体动词和场景 | 「需要时使用」 |
+| 步骤 | 可逐条勾选的动作 | 「分析并给出建议」 |
+| 约束 | 明确的禁止项与兜底规则 | 「尽量准确」 |
+| 验收 | 可运行命令或可核对格式 | 「结果合理即可」 |
+
+## 上线前自检
+
+- [ ] 用一份真实输入跑过至少两次，结果稳定；
+- [ ] 输入缺失或为空时不会编造内容；
+- [ ] 描述里没有写死会过期的路径或版本号；
+- [ ] 已和相关[验收清单](/docs/templates/checklist)对齐。
