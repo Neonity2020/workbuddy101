@@ -8,6 +8,7 @@ interface PageMetadataOptions {
   type?: 'website' | 'article';
   publishedTime?: string;
   tags?: string[];
+  image?: string;
 }
 
 export function createPageMetadata({
@@ -17,8 +18,14 @@ export function createPageMetadata({
   type = 'website',
   publishedTime,
   tags,
+  image,
 }: PageMetadataOptions): Metadata {
   const url = absoluteUrl(path);
+  const ogImage = image
+    ? image.startsWith('http')
+      ? image
+      : absoluteUrl(image)
+    : absoluteUrl('/opengraph-image');
   return {
     ...(title ? { title } : {}),
     description,
@@ -34,10 +41,10 @@ export function createPageMetadata({
       locale: siteConfig.locale,
       images: [
         {
-          url: '/opengraph-image',
+          url: ogImage,
           width: 1200,
           height: 630,
-          alt: `${siteConfig.name} · WorkBuddy 生态实践手册`,
+          alt: title ? `${title} · 封面图` : `${siteConfig.name} · WorkBuddy 生态实践手册`,
         },
       ],
       ...(publishedTime ? { publishedTime } : {}),
@@ -47,6 +54,7 @@ export function createPageMetadata({
       card: 'summary_large_image',
       title: title ? `${title} · ${siteConfig.name}` : siteConfig.title,
       description,
+      images: [ogImage],
     },
   };
 }

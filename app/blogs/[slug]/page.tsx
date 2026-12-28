@@ -90,6 +90,15 @@ export default async function BlogArticlePage(props: PageProps<'/blogs/[slug]'>)
 
             <DocsTitle>{page.data.title}</DocsTitle>
             <DocsDescription>{page.data.description}</DocsDescription>
+            {page.data.cover && (
+              <div className="mb-8 overflow-hidden rounded-xl border border-fd-border bg-fd-muted/30">
+                <img
+                  src={page.data.cover}
+                  alt={page.data.title ?? '博客封面图'}
+                  className="block w-full object-cover"
+                />
+              </div>
+            )}
             <DocsBody>
               <MDX
                 components={getMDXComponents({
@@ -137,5 +146,6 @@ export async function generateMetadata(props: PageProps<'/blogs/[slug]'>) {
     type: 'article',
     publishedTime: page.data.date,
     tags: page.data.tags,
+    image: page.data.cover,
   });
 }

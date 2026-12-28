@@ -7,6 +7,7 @@ export interface BlogPostSummary {
   date: string;
   author: string;
   tags: string[];
+  cover?: string;
   readingMinutes: number;
 }
 
@@ -26,6 +27,7 @@ export async function getBlogPosts(): Promise<BlogPostSummary[]> {
         date: page.data.date,
         author: page.data.author,
         tags: page.data.tags,
+        cover: page.data.cover,
         readingMinutes: Math.max(1, Math.round(contentLength / 350)),
       };
     }),

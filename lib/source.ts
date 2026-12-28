@@ -18,6 +18,7 @@ const blogs = defineDocs({
       date: z.string().date(),
       author: z.string().default('Neonity'),
       tags: z.array(z.string()).default([]),
+      cover: z.string().optional(),
     }),
   },
 });

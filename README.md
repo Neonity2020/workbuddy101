@@ -11,7 +11,7 @@
 - `content/docs/about.mdx`：站点说明与更新记录
 - `content/blogs/`：独立博客系统（`/blogs`），含 `date`、`author`、`tags` frontmatter
 
-文档目录结构由各级 `meta.json` 的 `pages` 字段显式控制；博客按 `date` 倒序排列并支持标签筛选，文档与博客共用同一搜索索引。
+文档目录结构由各级 `meta.json` 的 `pages` 字段显式控制；博客按 `date` 倒序排列并支持标签筛选，文档与博客共用同一搜索索引。博客文章支持可选的 `cover` frontmatter（图片 URL），用于文章页顶部展示、列表卡片缩略图与 OpenGraph 分享图。
 
 ## 本地开发
 

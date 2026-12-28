@@ -45,6 +45,16 @@ export function BlogFilter({ posts }: { posts: BlogPostSummary[] }) {
               (activeTag === '全部' && index === 0 ? ' sm:col-span-2 bg-fd-card/60' : '')
             }
           >
+            {post.cover && (
+              <div className="mb-4 aspect-[16/9] overflow-hidden rounded-lg border border-fd-border/70 bg-fd-muted/30">
+                <img
+                  src={post.cover}
+                  alt={post.title}
+                  loading="lazy"
+                  className="size-full object-cover transition duration-300 group-hover:scale-[1.02]"
+                />
+              </div>
+            )}
             <div className="flex flex-wrap items-center gap-2 text-xs text-fd-muted-foreground">
               <span className="inline-flex items-center gap-1">
                 <CalendarDays className="size-3.5" />
