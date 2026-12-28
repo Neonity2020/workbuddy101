@@ -45,7 +45,7 @@ pnpm build
 
 ## 部署（Netlify）
 
-仓库已包含 `netlify.toml`（构建命令 `pnpm build`、发布目录 `.next`、Next.js 官方运行时插件）。
+仓库已包含 `netlify.toml`（构建命令 `rm -rf .next && pnpm build`、发布目录 `.next`、Next.js 官方运行时插件）。
 
 - **Git 自动部署**：在 Netlify 控制台选择 *Import from Git* 导入 `Neonity2020/workbuddy101`，配置自动识别，推送到 `main` 即自动构建发布。
 - **CLI 手动部署**：`netlify login` 后执行 `netlify init` 关联站点，之后 `netlify deploy --build` 预览、`netlify deploy --build --prod` 发布正式环境。
