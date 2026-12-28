@@ -8,6 +8,7 @@ export const siteConfig = {
     '',
   ),
   author: 'Neonity',
+  wechat: '认知凤凰社',
   locale: 'zh_CN',
   keywords: [
     'WorkBuddy',

@@ -7,6 +7,7 @@ import { createRelativeLink } from 'fumadocs-ui/mdx';
 import { createBreadcrumbList, createDocBreadcrumbs, createPageMetadata } from '@/lib/seo';
 import { JsonLd } from '@/components/json-ld';
 import { absoluteUrl, siteConfig } from '@/lib/site';
+import { WechatCta } from '@/components/wechat-cta';
 
 export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
   const params = await props.params;
@@ -42,6 +43,9 @@ export default async function Page(props: PageProps<'/docs/[[...slug]]'>) {
           })}
         />
       </DocsBody>
+      <div className="mt-12">
+        <WechatCta compact />
+      </div>
     </DocsPage>
   );
 }

@@ -17,6 +17,7 @@ import {
 import Link from 'next/link';
 import { createPageMetadata } from '@/lib/seo';
 import { JsonLd } from '@/components/json-ld';
+import { WechatCta } from '@/components/wechat-cta';
 import { absoluteUrl, siteConfig } from '@/lib/site';
 
 export const metadata = createPageMetadata({ path: '/' });
@@ -353,6 +354,11 @@ export default function HomePage() {
               ))}
             </div>
           </div>
+        </section>
+
+        {/* 公众号引流 */}
+        <section className="mx-auto max-w-5xl px-6 py-16">
+          <WechatCta />
         </section>
 
         {/* CTA + Footer */}

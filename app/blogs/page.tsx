@@ -2,6 +2,7 @@ import { HomeLayout } from 'fumadocs-ui/layouts/home';
 import { baseOptions } from '@/lib/layout.shared';
 import { getBlogPosts } from '@/lib/blog';
 import { BlogFilter } from '@/components/blog-filter';
+import { WechatCta } from '@/components/wechat-cta';
 import { PenLine } from 'lucide-react';
 import { createPageMetadata } from '@/lib/seo';
 import { JsonLd } from '@/components/json-ld';
@@ -65,6 +66,9 @@ export default async function BlogsPage() {
 
         <section className="mx-auto max-w-5xl px-6 py-14">
           <BlogFilter posts={posts} />
+          <div className="mt-12">
+            <WechatCta />
+          </div>
         </section>
       </main>
     </HomeLayout>

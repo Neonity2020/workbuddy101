@@ -11,6 +11,7 @@ export function GET() {
     '',
     `- Site: ${siteConfig.url}`,
     `- Author: ${siteConfig.author}`,
+    `- WeChat Official Account: ${siteConfig.wechat}`,
     `- Language: zh-CN`,
     `- Nature: 个人实践笔记，非 WorkBuddy 官方站点`,
     '',

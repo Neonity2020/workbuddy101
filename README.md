@@ -36,3 +36,7 @@ pnpm build
 - 站点地址由 `NEXT_PUBLIC_SITE_URL` 决定，默认 `https://neonity2020.github.io/workbuddy101`，部署到自定义域名时设置该环境变量即可。
 - 已提供 `/sitemap.xml`、`/robots.txt`、`/opengraph-image`（OG 图）、规范链接与 OpenGraph/Twitter 卡片，以及 `WebSite`、`TechArticle`、`BlogPosting`、`BreadcrumbList`、`FAQPage` 等 JSON-LD 结构化数据。
 - 面向 AI 检索的 `/llms.txt`（目录与可引用摘要）与 `/llms-full.txt`（全文）会根据 MDX 内容自动生成。
+
+## 公众号引流
+
+`components/wechat-cta.tsx` 提供全站统一的「关注公众号：认知凤凰社」卡片（支持一键复制名称），已嵌入首页、博客列表、文章页末尾与每篇文档页底部；公众号名称统一维护在 `lib/site.ts` 的 `wechat` 字段。

@@ -1,6 +1,7 @@
 import { blogSource } from '@/lib/source';
 import { getMDXComponents } from '@/components/mdx';
 import { BlogTOC } from '@/components/blog-toc';
+import { WechatCta } from '@/components/wechat-cta';
 import { HomeLayout } from 'fumadocs-ui/layouts/home';
 import { baseOptions } from '@/lib/layout.shared';
 import { DocsBody, DocsDescription, DocsTitle } from 'fumadocs-ui/layouts/docs/page';
@@ -97,7 +98,8 @@ export default async function BlogArticlePage(props: PageProps<'/blogs/[slug]'>)
               />
             </DocsBody>
 
-            <div className="mt-12 border-t border-fd-border pt-6">
+            <div className="mt-12 space-y-6 border-t border-fd-border pt-6">
+              <WechatCta compact />
               <Link
                 href="/blogs"
                 className="inline-flex items-center gap-1.5 text-sm font-medium text-fd-primary hover:underline"
