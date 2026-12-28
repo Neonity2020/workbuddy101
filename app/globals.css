@@ -10,6 +10,13 @@
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
+@layer base {
+  html,
+  body {
+    overscroll-behavior-y: none;
+  }
+}
+
 .dark {
   --color-fd-primary: #32e6b9;
   --color-fd-primary-foreground: #0d0d0d;
