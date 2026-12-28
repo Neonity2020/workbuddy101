@@ -1,0 +1,272 @@
+---
+title: 给 Next.js + Netlify 站点做一次缓存体检：从线上响应头到五层优化实战
+description: 实测 WorkBuddy 101 线上真实 HTTP 响应头，揪出搜索接口全穿透、静态图片与 Image CDN 反复 304、客户端路由缓存偏短等四处短板，记录完整的五层优化方案、六个常见坑位与两步验收命令。
+date: 2026-12-28
+author: Neonity
+tags: [性能优化, 缓存, Next.js, Netlify]
+---
+
+很多人搭完静态内容站、部署到 Netlify 之后，会默认觉得「反正在 CDN 上了，应该已经很快了」。
+
+但我真的拿 `curl -sSI` 把 `https://workbuddy101.org` 的每类路径扫了一遍，结果挺打脸：**核心页面确实走了持久缓存，可搜索接口每次都穿透到 Serverless Function，连图标、吉祥物和封面图都在每次访问时反复做 304 校验。**
+
+这篇文章把这次体检、五层优化方案、真实改动代码、避开的坑和验收命令完整记下来，适合所有用 **Next.js App Router + Netlify** 搭文档站、博客或个人知识库的同学直接对照抄作业。
+
+> **一句话总纲**：好的缓存优化不是把所有路径都拉满一年，而是按**变更频率与失效机制**分层——该强缓存的省掉往返，该随原子部署失效的交给 CDN 边缘与持久层，绝不让访客卡在陈旧 HTML 上。
+
+---
+
+## 目录
+
+1. [先体检：用 curl 摸清线上真实响应头](#1-先体检用-curl-摸清线上真实响应头)
+2. [优化总览：按「失效边界」拆成五层](#2-优化总览按失效边界拆成五层)
+3. [五处落地改动与关键代码](#3-五处落地改动与关键代码)
+4. [这次避开的六个经典缓存坑](#4-这次避开的六个经典缓存坑)
+5. [两步验收：本地验响应头，线上验 Cache-Status](#5-两步验收本地验响应头线上验-cache-status)
+6. [复盘：一份够用的站点缓存心智模型](#6-复盘一份够用的站点缓存心智模型)
+
+---
+
+## 1. 先体检：用 curl 摸清线上真实响应头
+
+优化之前别靠猜，先用一条循环命令把站内五类典型路径的响应头拉出来：
+
+```bash
+for p in "/" "/blogs" "/docs" "/api/search?query=WorkBuddy" \
+  "/workbuddy-mascot.webp" "/workbuddy-icon.svg" \
+  "/covers/poteto-ai-agent-views.webp" \
+  "/_next/image?url=%2Fworkbuddy-mascot.webp&w=828&q=75" \
+  "/llms.txt" "/sitemap.xml" "/robots.txt" "/icon.svg" "/opengraph-image"; do
+  echo "=== $p ==="
+  curl -sSI "https://workbuddy101.org$p" | grep -iE \
+    '^(HTTP/|cache-control|netlify-cdn-cache-control|netlify-vary|cache-status|x-nextjs-stale-time)'
+done
+```
+
+下面是改造前在 `https://workbuddy101.org` 采集到的真实基线：
+
+| 资源类型 | 实测响应头（改造前） | 体检结论 |
+| --- | --- | --- |
+| `/_next/static/**`（JS / CSS / Geist 字体） | `public,max-age=31536000,immutable` | 已达标，哈希文件名 + 一年强缓存，不动 |
+| 静态 HTML（`/`、`/blogs`、`/docs`） | `"Next.js"; hit`、`"Netlify Durable"; hit; ttl=31535760`；浏览器 `max-age=0,must-revalidate`、`x-nextjs-stale-time: 300` | CDN 层已很稳，但客户端路由缓存偏短（5 分钟），且未开发版防偏斜 |
+| `/api/search?query=WorkBuddy` | `cache-control: no-cache`、`"Netlify Durable"; fwd=bypass`、`"Netlify Edge"; fwd=miss`、`netlify-vary: query, ...` | **最大短板**：每次搜索都穿透所有缓存，直接打 Function，且无关 query 参数会打散缓存键 |
+| `public/` 图片与 `/_next/image` | 全员 `public,max-age=0,must-revalidate`（封面图实测出现 `fwd=stale; fwd-status=304`） | 图标、吉祥物与封面图每次刷新都要发回源校验请求 |
+| `/llms.txt`、`/llms-full.txt` | `public,max-age=3600` | 缺少 `stale-while-revalidate` 与 `Netlify-CDN-Cache-Control`（`durable`） |
+| `/icon.svg`、`/opengraph-image`、`/sitemap.xml`、`/robots.txt` | 全员 `public,max-age=0,must-revalidate` | 低频变动资源每次都要重新协商验证 |
+
+结论很清晰：站点慢在「回访重复校验」和「搜索穿透」，不在打包体积。
+
+---
+
+## 2. 优化总览：按「失效边界」拆成五层
+
+按照「内容多久变一次、发版时怎么失效」，把整站拆成五层分别处理：
+
+| 层级 | 涉及路径 | 优化前 | 优化后 | 核心原因 |
+| --- | --- | --- | --- | --- |
+| 搜索接口 | `/api/search` | `no-cache`、`Durable bypass`、全 `query` Vary | 浏览器 `5m + 24h SWR`；CDN `durable 24h + 7d SWR`；精确枚举 5 个参数 | 内容仅随部署变化，原子部署自动失效 |
+| 源图片与 Image CDN | `/covers/*`、`/workbuddy-mascot.webp`、`/workbuddy-icon.svg`、`/_next/image` | `max-age=0, must-revalidate` | 浏览器 `7d + 30d SWR`；`next/image` 开启 `avif/webp` 与 30 天 TTL | 源路径缓存头自动透传给 Netlify Image CDN，零额外开销 |
+| 路由缓存与防偏斜 | 全站 `<Link>` 切换与长阅读会话 | `staleTimes.static = 300s`，无 Skew Protection | `static = 900s` + `NETLIFY_NEXT_SKEW_PROTECTION=true` | 站内来回翻文档/博客减少请求，跨发版不断裂 |
+| 元数据与 AI 索引 | `/icon.svg`、`/opengraph-image`、`/sitemap.xml`、`/robots.txt`、`/llms*.txt` | `0s` 或纯 `1h` | 分级设置浏览器 `1h–7d` + SWR；CDN 统一 `durable 24h + 7d SWR` | 爬虫、社交抓取和回访无需次次校验 |
+| 顶层 HTML 与哈希资源 | `/`、`/blogs/...`、`/docs/...`、`/_next/static/...` | 原生 SSG / ETag / Durable / 1 年 `immutable` | **保持不动** | 发新文章后刷新立即生效，绝不卡在旧页面 |
+
+---
+
+## 3. 五处落地改动与关键代码
+
+本次共修改 5 个文件，总 diff 仅 108 行新增、3 行删除。
+
+### 3.1 搜索接口加上三级缓存 + 收敛 `Netlify-Vary`
+
+Fumadocs 默认导出 `export const { GET } = createSearchAPI(...)`，返回的响应带 `no-cache`。把它包一层，保持冷启动建内存索引的原有逻辑不变，只精确补上响应头（`app/api/search/route.ts`）：
+
+```ts
+const searchAPI = createSearchAPI('advanced', {
+  indexes: async () => {
+    // 保持原有 docs + blogs 索引逻辑不变
+  },
+});
+
+const SEARCH_VARY = 'query=query|tag|locale|limit|mode';
+const SEARCH_BROWSER_CACHE = 'public, max-age=300, stale-while-revalidate=86400';
+const SEARCH_CDN_CACHE = 'public, durable, s-maxage=86400, stale-while-revalidate=604800';
+
+export async function GET(request: Request) {
+  const response = await searchAPI.GET(request);
+  const headers = new Headers(response.headers);
+
+  // 同一 URL 每次响应保持完全一致的 Netlify-Vary
+  headers.set('Netlify-Vary', SEARCH_VARY);
+
+  if (response.ok) {
+    headers.set('Cache-Control', SEARCH_BROWSER_CACHE);
+    headers.set('Netlify-CDN-Cache-Control', SEARCH_CDN_CACHE);
+  } else {
+    headers.set('Cache-Control', 'no-store');
+  }
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
+```
+
+这里有三个关键设计：
+
+- **枚举实际参数**：`createEndpoint` 源码里真正影响结果的参数只有 `query`、`tag`、`locale`、`limit`、`mode` 五个；把 `Netlify-Vary` 收窄到这五个后，`utm_*`、`fbclid` 之类参数就不会再打散缓存键。
+- **跨节点复用**：加上 `durable` 后，只要任一边缘节点查过这个词，其他边缘节点就能直接复用 Durable Cache，不用反复冷启 Serverless Function；下次发版原子部署时会自动清除。
+- **失败不缓存**：非 `2xx` 响应显式设为 `no-store`，防止偶发报错被 CDN 锁死一天。
+
+### 3.2 源图片缓存头透传给 `/_next/image`（`netlify.toml`）
+
+在 `netlify.toml` 里同时做了三件事：首行补上 JSON Schema 校验地址、在 `[build.environment]` 开启 `NETLIFY_NEXT_SKEW_PROTECTION = "true"`、给三个源图片路径配 `Cache-Control`：
+
+```toml
+"$schema" = "https://open-api.netlify.com/netlify.schema.json"
+
+[build]
+  command = "rm -rf .next && pnpm build"
+  publish = ".next"
+
+[build.environment]
+  NODE_VERSION = "22"
+  NEXT_TELEMETRY_DISABLED = "1"
+  NETLIFY_NEXT_SKEW_PROTECTION = "true"
+
+[[plugins]]
+  package = "@netlify/plugin-nextjs"
+
+# 源图片缓存头会自动继承到 Netlify Image CDN（/_next/image / /.netlify/images）
+[[headers]]
+  for = "/covers/*"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=2592000"
+
+[[headers]]
+  for = "/workbuddy-mascot.webp"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=2592000"
+
+[[headers]]
+  for = "/workbuddy-icon.svg"
+  [headers.values]
+    Cache-Control = "public, max-age=604800, stale-while-revalidate=2592000"
+```
+
+注意两个刻意的取舍：**第一，没有把规则写在 `/_next/image` 上**，因为重写到 `/.netlify/images` 的路径会静默忽略 `[[headers]]` 和 Next.js `headers()`，只有写在源路径上才会被 Netlify Image CDN 自动继承，而且零 Edge Function 成本；**第二，选了 7 天 `max-age` + 30 天 SWR 而不是 1 年 `immutable`**，因为这些文件名不带哈希，以后重跑 `pnpm optimize:covers --force` 重压封面图时，用户端也能平滑过渡到新图。
+
+### 3.3 客户端路由缓存与防偏斜（`next.config.mjs`）
+
+在 `next.config.mjs` 中补齐三段配置：
+
+```js
+const IMAGE_CACHE = 'public, max-age=604800, stale-while-revalidate=2592000';
+const OG_CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
+const META_CACHE = 'public, max-age=3600, stale-while-revalidate=86400';
+const CDN_DAILY_CACHE = 'public, durable, s-maxage=86400, stale-while-revalidate=604800';
+
+const config = {
+  reactStrictMode: true,
+  images: {
+    formats: ['image/avif', 'image/webp'],
+    minimumCacheTTL: 2592000,
+  },
+  experimental: {
+    staleTimes: {
+      dynamic: 30,
+      static: 900,
+    },
+  },
+  async headers() {
+    // 依次覆盖 /covers/:path*、/workbuddy-mascot.webp、/workbuddy-icon.svg、
+    // /icon.svg、/opengraph-image、/sitemap.xml、/robots.txt
+  },
+};
+```
+
+- `experimental.staleTimes.static: 900` 把静态文档和博客的客户端路由缓存从默认的 5 分钟提到 15 分钟，用户在侧边栏和博客之间反复跳转时基本零网络请求。
+- 本站基于 **Next.js 16.5.3**（高于 14.1.4），开启 `NETLIFY_NEXT_SKEW_PROTECTION=true` 即可生效，无需再配 `useDeploymentId`；它能避免长阅读会话刚好撞上发版时，前端拿旧页面去请求已被替换的新 chunk。需要留意的边界是：普通客户端 `fetch` 默认不带部署 ID，但本站搜索数据无破坏性 schema 变更，完全不受影响。
+
+### 3.4 AI 索引端点升级为 SWR + Durable
+
+`app/llms.txt/route.ts` 和 `app/llms-full.txt/route.ts` 保留 `export const dynamic = 'force-static'`，只升级响应头：
+
+```ts
+headers: {
+  'Content-Type': 'text/plain; charset=utf-8',
+  'Cache-Control': 'public, max-age=3600, stale-while-revalidate=86400',
+  'Netlify-CDN-Cache-Control': 'public, durable, s-maxage=86400, stale-while-revalidate=604800',
+},
+```
+
+### 3.5 刻意不做的事：不动顶层 HTML 的浏览器 `Cache-Control`
+
+很多人一优化缓存就喜欢给 `/*` 加上 `max-age=86400`。对内容站来说这反而是灾难——发了一篇新文章或者修了一个样式 bug，老访客刷新页面可能还躺在昨天的旧 HTML 里。
+
+顶层 HTML 保持 Next.js + Netlify 的原生组合就够了：**CDN 边缘和持久层靠原子部署自动秒级切换，浏览器靠 `max-age=0, must-revalidate` + ETag 低成本确认**，速度和一致性两头都占。
+
+---
+
+## 4. 这次避开的六个经典缓存坑
+
+1. **直接给 `/_next/image` 写缓存头会被静默忽略**：无论是 `netlify.toml` 的 `[[headers]]` 还是 `next.config.mjs` 的 `headers()` 都对重写路径无效；想省钱不加 Edge Function，就必须写在源图片路径上让它自动继承。
+2. **`Netlify-Vary` 不能乱变，也不能留空泛的 `query`**：直接写 `query` 会让任意营销参数都生成新缓存副本；而且同一 URL 每次响应必须返回完全一致的 `Netlify-Vary`，首次缓存的规则会锁死后续行为。
+3. **无哈希的 `public/` 图片慎用 `immutable`**：`immutable` 一旦下发一年，同名换图很难让老浏览器主动更新；`max-age=604800, stale-while-revalidate=2592000` 既快又留有回旋余地。
+4. **`netlify.toml` 的 `[[headers]]` 管不到 Function / SSR 响应**：动态接口（如 `/api/search`）必须在代码返回的 `Response` 上直接设置 `Cache-Control` 与 `Netlify-CDN-Cache-Control`。
+5. **全站任意一页开 Basic Auth 会关掉整站 CDN 缓存**：如果以后想给预览环境加密码保护，注意它的影响范围。
+6. **本地永远测不出 CDN 命中**：`next start` 和 `netlify dev` 都不会仿真 Netlify 边缘/持久缓存，本地看到 `miss` 不是 bug，真正的命中必须到部署后的 URL 上看 `Cache-Status`。
+
+---
+
+## 5. 两步验收：本地验响应头，线上验 Cache-Status
+
+<Steps>
+  <Step>
+    **第一步：本地构建 + `next start` 逐项验头**
+
+    跑完 `pnpm typecheck && pnpm build`（校验 `netlify.toml` TOML 语法与 `.next/routes-manifest.json` 里的 7 条 `headers` 规则），再起一个临时 `next start -p 3101` 用 `curl` 扫一遍全部路径并立即停掉进程。本次本地已全部通过：
+
+    - `/api/search?query=WorkBuddy` 与空查询 `/api/search`：均返回 `200`、`Cache-Control: public, max-age=300, stale-while-revalidate=86400`、`Netlify-CDN-Cache-Control: public, durable, s-maxage=86400, stale-while-revalidate=604800`、`Netlify-Vary: query=query|tag|locale|limit|mode`；搜索返回 60 条有效 JSON 结果；
+    - `/llms.txt`、`/llms-full.txt`、`/icon.svg`、`/opengraph-image`、`/sitemap.xml`、`/robots.txt` 以及三处源图片路径：全部输出预期响应头；
+    - `/`：返回 `200`，且 `x-nextjs-stale-time: 900` 已生效。
+  </Step>
+  <Step>
+    **第二步：部署到 Netlify 后实测线上 `Cache-Status`**
+
+    发布后在线上（或 Deploy Preview）连续发两次请求，核对两个核心指标：
+
+    ```bash
+    # 1. 连续两次调用搜索接口，观察第二次是否出现 Durable / Edge hit
+    curl -sSI "https://workbuddy101.org/api/search?query=WorkBuddy" | grep -iE 'cache-status|cache-control|netlify-vary'
+    curl -sSI "https://workbuddy101.org/api/search?query=WorkBuddy" | grep -iE 'cache-status|cache-control|netlify-vary'
+
+    # 2. 确认 /_next/image 继承了源图片的 max-age=604800
+    curl -sSI "https://workbuddy101.org/_next/image?url=%2Fworkbuddy-mascot.webp&w=828&q=75" | grep -iE 'cache-control|cache-status'
+    ```
+
+    预期搜索第二次请求能看到 `"Netlify Durable"; hit` 或 `"Netlify Edge"; hit`（冷缓存地区首请求可能是 `stored`），`/_next/image` 的 `Cache-Control` 变为 `public, max-age=604800, stale-while-revalidate=2592000`。
+  </Step>
+</Steps>
+
+---
+
+## 6. 复盘：一份够用的站点缓存心智模型
+
+以后再给任何内容型站点做性能优化，其实只要记住这四句话：
+
+1. **先抓线上真实头，再动手**：不要对着 Lighthouse 分数拍脑袋，十秒 `curl` 往往就能抓出穿透最严重的那个接口。
+2. **动静分治，但别一刀切**：带哈希静态资源一年 `immutable`；无哈希图片一周 + SWR；随发版变更的搜索/索引端点交给 `durable` + 原子部署失效；HTML 留给原生 SSG + ETag。
+3. **Vary 越窄，命中率越高**：把无关查询参数挡在缓存键外面。
+4. **验证分两段**：本地只验响应头和配置是否生效，CDN 命中一定上线后看 `Cache-Status`。
+
+<Callout title="说明">
+本文基于 WorkBuddy 101 仓库本次实际落地改动与本地 `next start` 实测响应头整理；线上基线数据采集自 `https://workbuddy101.org`（优化部署前）。优化后的 CDN 边缘/持久缓存命中率与 `/_next/image` 头继承效果，请以部署到 Netlify 后的线上 `Cache-Status` 实测结果为准。
+</Callout>
+
+### 继续读
+
+- [我为什么开始记录 WorkBuddy 实践](/blogs/why-i-built-workbuddy-101)
+- [如何设计出没有「AI 味儿」的网站：从审美拆解到工程落地](/blogs/design-websites-without-ai-slop)
+- [文档站与知识库](/docs/use-cases/docs-site) · [验收清单](/docs/templates/checklist)
