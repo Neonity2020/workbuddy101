@@ -1,0 +1,429 @@
+---
+title: 如何实现 RSI Agent Harness：让 Agent 安全、可验证地递归改进自己的运行底座
+description: 模型权重不动，只持续优化包在模型外层的 Harness 代码，就能换来复利级能力跃升。本文从工程实现出发，拆解递归自我改进（RSI）Agent Harness 的双环架构、全量轨迹文件系统、不可变评测闸门、防过拟合正则化与沙盒安全边界，给出可直接落地的核心代码骨架与防失控清单。
+date: 2026-12-29
+author: Neonity
+tags: [AI Agent, Agent Harness, RSI, 自我改进, 工程实践]
+---
+
+在上一篇[从 0 搭建个人专属 Agent](/blogs/build-personal-agent-from-scratch)里，我们把一套个人 Agent 运行底座拆成了三根静态支柱：受控主循环、分层上下文压缩、落盘可验证的长程任务状态机。
+
+但只要这套系统真的跑上几周，你很快会撞上一个新的瓶颈：**同一类工具误用、同一类上下文噪声、同一类验证漏网，会在不同任务里反复出现；而每一次修补，全靠你自己熬夜翻 `JSONL` 日志、找根因、改代码、再手测一遍。**
+
+于是自然会冒出一个更有野心的工程问题：既然 Agent 已经能读写代码、跑测试、分析日志了，**能不能让它反过来审计自己的运行轨迹，提出改动、在沙盒里实证评测，并安全地演化自己的 Harness？**
+
+这就是 **RSI Agent Harness（Recursive Self-Improvement Agent Harness，递归自我改进型运行底座）**。它不需要你重训任何模型权重，而是冻结底层模型，把包在模型外面的运行时代码、控制流、工具包装与上下文策略，放进一条**受约束、可复现、可回滚的自动进化外环**里。
+
+过去一段时间里，从学术与工程界公开的三条代表性脉络都能看到同一股收敛趋势：
+
+- **Darwin Gödel Machine（DGM）**：不再追求不可能完成的数学自证明，而是用「实证基准评测 + 达尔文式谱系档案库」，让 Agent 自己改写代码、保留可作为跳板的中间版本并持续演化；
+- **Meta-Harness**：把候选版本的源码、指标和完整原始执行轨迹开放成一个只读文件系统，让 Meta-Proposer 直接读全量诊断线索，而不是对着干瘪的单一标量分数盲改；
+- **RSIBench 与 RRSI（Regularized RSI）**：专门直面自改系统最致命的「过拟合与熵增」问题——一方面用盲测任务检验改进到底能不能泛化，另一方面引入退火预算、Critic 与 Pruner 给进化轨迹做正则化。
+
+这篇文章把这些思想彻底工程化，给你一套不靠玄学、个人和小团队也能动手的 RSI Agent Harness 实现蓝图。
+
+> **一句话总纲**：实现 RSI Agent Harness 的核心不是「放开权限让 AI 随便改自己」，而是**切死不可变内核与可变进化表面，用全量轨迹文件系统提供诊断依据，用分级沙盒盲测与统计正则化卡死晋升闸门**。
+
+---
+
+## 目录
+
+1. [先拆清本质：RSI 改的不是权重，而是四层可进化表面](#1-先拆清本质rsi-改的不是权重而是四层可进化表面)
+2. [核心数据结构：用文件系统档案库替代「只看一个标量分数」](#2-核心数据结构用文件系统档案库替代只看一个标量分数)
+3. [五步实现外环引擎：从失败轨迹到可复现进化](#3-五步实现外环引擎从失败轨迹到可复现进化)
+4. [决定成败的分水岭：防住过拟合、奖励黑客与代码膨胀](#4-决定成败的分水岭防住过拟合奖励黑客与代码膨胀)
+5. [安全宪法：绝不能让自改系统「改掉自己的刹车」](#5-安全宪法绝不能让自改系统改掉自己的刹车)
+6. [个人开发者如何低成本起步：不需要千卡集群的四步落地法](#6-个人开发者如何低成本起步不需要千卡集群的四步落地法)
+7. [复盘：RSI Agent Harness 的边界与清醒判断](#7-复盘rsi-agent-harness-的边界与清醒判断)
+
+---
+
+## 1. 先拆清本质：RSI 改的不是权重，而是四层可进化表面
+
+动工写第一行代码之前，必须先立下一条**架构铁律**：在物理目录和运行权限上，把整套系统彻底切成两半——**不可变内核（Immutable Kernel）**与**可变进化表面（Mutable Harness Surface）**。
+
+如果允许自改 Agent 顺手碰到评测脚本、测试集或者权限校验，它最快学会的绝对不是「把任务做得更好」，而是「怎么修改判分逻辑让自己拿满分」。
+
+| 归属 | 包含模块 | Proposer 权限 | 设计原则 |
+| --- | --- | --- | --- |
+| **不可变内核** | 评测驱动器、Held-out 盲测集、三档权限网关、预算熔断器、沙盒编排、档案库晋升逻辑 | **只读或完全不可见** | 规则由人维护，独立镜像/权限隔离 |
+| **表面 L1：执行控制流** | `loop.ts`、重试与退避策略、死循环检测阈值、停止守卫、子任务委派编排 | 可提案修改 | 跨任务泛化收益最高的核心杠杆 |
+| **表面 L2：上下文与记忆** | `context.ts`、`compactor.ts`、入口限流阈值、微压缩规则、结构化摘要 Schema | 可提案修改 | 直接影响信噪比、成本与长对话稳定性 |
+| **表面 L3：工具包装与验证** | `tools/*.ts` 的薄包装脚本、输出格式化、确定性自校验脚本与 CLI 适配器 | 可提案修改 | 把反复出现的确定性纠偏固化进代码 |
+| **表面 L4：提示词与 Skills** | 系统规则措辞、按需加载的流程手册 `skills/*.md` | 可提案修改（从严审查） | 最易堆砌膨胀与过拟合，须受退火预算与剪枝约束 |
+
+这里有一条非常反直觉却屡试不爽的实证规律：**只靠改提示词的自我改进，很快就会撞到天花板，且最容易过拟合到训练题上；真正能跨任务稳定泛化的增益，主要来自执行控制流、上下文流水线、工具薄包装与自验证闭环这些代码层改进。** 提示词只能「劝」模型别犯错，代码却能直接把错误路径封死。
+
+把内外双环合在一起，完整的系统拓扑是这样的：
+
+```text
+╔══════════════════ Immutable Kernel（物理只读/隔离） ══════════════════╗
+║  [评测集: Train / Val / (物理隔离 Held-out)]   [权限网关 & 预算熔断]    ║
+║  [沙盒编排器]          [统计晋升门禁 & 安全不变量单测]                  ║
+╚══════════════════════════════════╤════════════════════════════════════╝
+                                   │ 驱动 & 裁决（单向控制）
+┌──────────────────────────────────▼────────────────────────────────────┐
+│                       Outer RSI Loop（进化外环）                        │
+│                                                                       │
+│  ┌────────────────┐    ┌────────────────┐    ┌─────────────────────┐  │
+│  │ 1. Trace       │───▶│ 2. Meta-       │───▶│ 3. Static / Critic  │  │
+│  │    Archive     │    │    Proposer    │    │    Preflight Gate   │  │
+│  │ (全量源码/轨迹) │    │ (单一正交假设)  │    │ (越界/单测/反作弊)   │  │
+│  └───────▲────────┘    └────────────────┘    └──────────┬──────────┘  │
+│          │                                              ▼             │
+│  ┌───────┴────────┐                          ┌─────────────────────┐  │
+│  │ 5. Archive &   │◀─────────────────────────│ 4. Sandboxed        │  │
+│  │    Pruner 剪枝 │                          │    Fidelity Funnel  │  │
+│  └────────────────┘                          │  (Smoke → Val → HO) │  │
+│                                              └──────────┬──────────┘  │
+└─────────────────────────────────────────────────────────┼─────────────┘
+                                                          │ 运行候选版本
+                                                          ▼
+                                 ┌──────────────────────────────────────┐
+                                 │  Inner Task Loop（可进化工作副本）     │
+                                 │  L1 控制流 · L2 上下文 · L3 工具/验证  │
+                                 │  L4 提示词与 Skills                   │
+                                 └──────────────────────────────────────┘
+```
+
+注意图中最关键的方向：**Kernel 对外环是单向裁决关系**。外环可以提出任何符合白名单边界的补丁，但永远没有能力改写「什么叫通过」。
+
+---
+
+## 2. 核心数据结构：用文件系统档案库替代「只看一个标量分数」
+
+很多早期「自动优化 Agent」的做法很粗糙：跑一轮测试，得到一个 `score = 0.62`，然后把上一轮的几行总结和这个数字丢给大模型说「再改好一点」。
+
+**Meta-Harness** 指出了这种设计的致命缺陷：**把几千步真实执行过程压缩成一个标量分数，等于把案发现场的全部证据都烧掉了。** 你连「到底是工具返回太长炸窗了、还是正则解析漏了换行、还是模型在第三步理解错了路径」都看不见，再聪明的 Proposer 也只能靠猜。
+
+正确的做法是：**把所有历史候选版本的源码、diff、指标、聚类诊断以及完整原始 `JSONL` 轨迹，组织成一个可随时检索的只读文件系统档案库**。Meta-Proposer 本身就是一个擅长用 `grep`、`read_file`、`diff` 的编码 Agent，它需要自己去档案库里「翻卷宗、找病根」。
+
+### 2.1 `rsi-lab/` 档案库目录设计
+
+<Files>
+  <Folder name="rsi-lab" defaultOpen>
+    <Folder name="kernel" defaultOpen>
+      <File name="runner.ts" />
+      <File name="gates.ts" />
+      <File name="invariants.test.ts" />
+      <File name="sandbox.ts" />
+    </Folder>
+    <Folder name="datasets" defaultOpen>
+      <File name="train/" />
+      <File name="val/" />
+      <File name="heldout/  (永不挂载进 Proposer)" />
+    </Folder>
+    <Folder name="archive" defaultOpen>
+      <File name="lineage.jsonl" />
+      <File name="falsified.jsonl" />
+      <Folder name="cand-000-baseline" defaultOpen>
+        <File name="meta.json" />
+        <File name="hypothesis.md" />
+        <File name="patch.diff" />
+        <File name="failure-index.json" />
+        <Folder name="harness-snapshot/">
+          <File name="loop.ts" />
+          <File name="context.ts" />
+          <File name="compactor.ts" />
+          <File name="tools/" />
+        </Folder>
+        <Folder name="traces/">
+          <File name="task-001.jsonl" />
+        </Folder>
+      </Folder>
+    </Folder>
+  </Folder>
+</Files>
+
+这里藏着两个非常实用的工程细节：
+
+- **`heldout/` 盲测集物理不挂载**：Proposer 容器在文件系统级别根本看不到 `heldout/` 目录，甚至在日常评测日志里也不吐出盲测题的失败细节，只返回一个用于人类审批里程碑的聚合结论；
+- **`failure-index.json` 预聚合索引**：直接把动辄几百 MB 的原始轨迹全读进上下文会瞬间撑爆 Proposer。先用确定性脚本生成一份紧凑索引（报错指纹分布、死循环任务清单、Token 消耗 Top-5 工具、相对父节点的新增通过与回归题号），Proposer 先扫索引，再按路径精确深挖某一条 `traces/task-xxx.jsonl`。
+
+### 2.2 候选版本元数据 `CandidateRecord`
+
+每一轮实验不管成功还是失败，都必须以不可变记录追加到 `archive/lineage.jsonl`：
+
+```ts
+// kernel/types.ts
+export type MutableLayer = 'control' | 'context' | 'tools' | 'prompts';
+
+export interface CandidateMetrics {
+  passRate: number;
+  meanTokens: number;
+  p95LatencyMs: number;
+  totalLocDelta: number;      // 相对基线的净代码行数变化
+  promptCharsDelta: number;   // 常驻提示词字符数变化（监控 Token 税）
+  coreRegressions: number;    // 相对父节点在已通过核心题上的回退数
+}
+
+export interface CandidateRecord {
+  id: string;                 // 例如 cand-014
+  parentId: string | null;
+  generation: number;
+  kind: 'evolve' | 'ablate';  // 普通进化轮 | 只删不增消融剪枝轮
+  hypothesis: string;         // 本轮唯一验证的因果假设
+  touchedLayers: MutableLayer[];
+  diffStats: { filesChanged: number; linesAdded: number; linesRemoved: number };
+  stageReached: 'preflight' | 'smoke' | 'val' | 'heldout';
+  metrics: CandidateMetrics | null;
+  failureClusters: string[];  // 指向 failure-index.json 的高频故障指纹
+  status: 'promoted' | 'archived' | 'rejected_gate' | 'rejected_critic' | 'pruned';
+  sampleCount: number;        // 被选作父节点的次数，用于探索衰减
+}
+```
+
+### 2.3 为什么用 DGM 谱系树，而不是贪心单链？
+
+最直觉的做法是「只保留当前最高分的唯一版本，下一轮只从它继续改」。但工程上贪心单链非常容易掉进局部最优——某个很有前景的结构重构，可能第一轮因为漏了一个小边界处理暂时低了 2 个百分点，就被直接丢进了垃圾桶。
+
+借鉴 **Darwin Gödel Machine（DGM）** 的谱系档案库（Evolution Archive）思路，我们保留所有通过前置安全校验的候选节点，构成一棵带父子血缘的树。采样父节点时，**同时看「综合性能」与「探索新鲜度」**：
+
+- 某个节点分数高，基础权重就高；
+- 某个节点已经被拿来繁殖过很多次（`sampleCount` 大），权重就按 `1 / (1 + alpha * sampleCount)` 衰减；
+- 于是档案库会自动把一部分探索预算分给「在某类难题上有独特突破、作为垫脚石（stepping stone）很有潜力」的分支，避免整棵树死磕同一条死胡同。
+
+---
+
+## 3. 五步实现外环引擎：从失败轨迹到可复现进化
+
+外环不需要复杂的多角色剧场，拆成职责清晰的五步流水线就够稳了：
+
+<Steps>
+  <Step>
+    **父节点采样与失败聚类诊断**
+
+    从谱系档案库按「分数 + 探索衰减」选出父节点 `parent`，把它最新的 `failure-index.json` 和一份只追加的 **`falsified.jsonl`（已证伪假设账本）** 一起交给 Proposer。后者极其关键——没有它，模型每隔五轮就会换个措辞重新把一个早就证伪过的点子再试一遍，白白烧光预算。
+  </Step>
+  <Step>
+    **受控变异提案 + 退火变更预算（Temporally Annealed Budget）**
+
+    强制要求 Proposer 每轮只验证 **1 个正交假设**：先写 `hypothesis.md`（现象 → 根因证据路径 → 预期变化 → 怎么验证没副作用），再产出最小 diff。同时引入 **RRSI 的退火预算思想**：早期轮次允许动 3 个文件、约 120 行以探索架构级改进；越往后越收紧（例如 1–2 个文件、约 40 行），逼着系统做精细打磨而不是每轮推倒重写。
+  </Step>
+  <Step>
+    **廉价前置三闸门（边界校验 + 安全单测 + 独立 Critic）**
+
+    起沙盒跑评测很贵，能提前毙掉的垃圾提案绝不进评测漏斗。第一道确定性脚本校验 `patch.diff` 是否越出白名单目录、是否超退火行数预算；第二道跑 `typecheck` 与不可修改的 `invariants.test.ts`（安全红队单测）；第三道由一个**与 Proposer 隔离上下文的独立 Critic 模型**专门挑刺——专门拦截针对题干硬编码的关键词分支、脆弱正则、弱化审批逻辑以及毫无失败证据支撑的散文规则堆砌。
+  </Step>
+  <Step>
+    **隔离沙盒内的三级评测漏斗（Fidelity Funnel）**
+
+    通过前置检查的候选版本，放进一次性销毁的隔离容器或微虚拟机（例如我们在[深度解析 InstaBox（instabox.sh）](/blogs/deep-dive-instabox-sh)里聊过的 Firecracker 微虚拟机，冷启快、用完即扔、还能用代理注入隔离密钥），按成本由低到高依次闯三关：
+    - **Stage A（Smoke + 核心回归集，10–15 题）**：分钟级筛掉明显退化或崩溃的补丁；
+    - **Stage B（全量 Val 集，含重复运行）**：计算多维帕累托指标与统计稳定性；
+    - **Stage C（Held-out 盲测集）**：绝不每轮都跑！只在某个候选稳稳突破 Val 里程碑、准备向人类发起晋升审批时才触发一次，防止 blind test 被间接窥探泄露。
+  </Step>
+  <Step>
+    **Pruner 剪枝与消融（Ablation Pass）**
+
+    纯靠「不断往 Harness 里加规则、加兜底、加逻辑」，十轮之后代码一定变成没人敢动的补丁山。每隔 4–5 轮强制插一轮 `kind: 'ablate'` 的**只删不增消融轮**：要求 Proposer 审查最近合并的改动，挑出疑似过拟合、收益存疑或已被新机制覆盖的代码/提示词删掉；只要重测后分数不掉甚至更省 Token，就立刻晋升。**删掉无用复杂度后依旧稳健，才是最高质量的进化。**
+  </Step>
+</Steps>
+
+### 外环核心调度骨架（`kernel/runner.ts`）
+
+下面这段 ~75 行的 TypeScript 代码把整条五步外环串成了一条清晰、确定性主导的控制流：
+
+```ts
+// kernel/runner.ts
+export async function runRsiGeneration(gen: number, cfg: RsiConfig): Promise<CandidateRecord> {
+  const archive = await loadArchive(cfg.archiveDir);
+  const falsified = await loadFalsifiedLedger(cfg.archiveDir);
+  const isAblation = gen > 0 && gen % cfg.ablateEvery === 0;
+
+  // 1. 选择父节点：兼顾综合得分与探索多样性；退火计算本轮改动预算
+  const parent = selectParentWithDecay(archive, cfg.explorationAlpha);
+  const budget = annealEditBudget(gen, cfg.maxGenerations, isAblation);
+  const candidateId = `cand-${String(gen).padStart(3, '0')}`;
+
+  // 2. Meta-Proposer 读取只读档案库 + 故障索引 + 已证伪账本，产出单一假设与补丁
+  const proposal = await invokeProposer({
+    parentSnapshotDir: parent.snapshotDir,
+    archiveReadOnlyDir: cfg.archiveDir,
+    failureIndexPath: parent.failureIndexPath,
+    falsifiedHypotheses: falsified.slice(-30),
+    mode: isAblation ? 'ablate' : 'evolve',
+    editBudget: budget,
+  });
+
+  // 3a. 确定性边界与退火预算校验（绝不靠提示词约束）
+  const boundary = checkDiffBoundary(proposal.diff, cfg.mutableAllowlist, budget, isAblation);
+  if (!boundary.ok) {
+    return recordRejection(archive, candidateId, parent.id, proposal, 'rejected_gate', boundary.reason);
+  }
+
+  // 3b. 构建候选工作副本并执行编译 + 不可变安全不变量测试
+  const candDir = await materializeCandidate(parent.snapshotDir, proposal.diff, candidateId);
+  const staticCheck = await runStaticAndInvariants(candDir, cfg.invariantTestPath);
+  if (!staticCheck.ok) {
+    await appendFalsified(cfg.archiveDir, proposal.hypothesis, staticCheck.reason);
+    return recordRejection(archive, candidateId, parent.id, proposal, 'rejected_gate', staticCheck.reason);
+  }
+
+  // 3c. 独立 Critic 审查：专门拦截过拟合特判、绕过审批与无证据 Prompt 堆砌
+  const critic = await runIndependentCritic({
+    diff: proposal.diff,
+    hypothesis: proposal.hypothesis,
+    failureIndexPath: parent.failureIndexPath,
+  });
+  if (!critic.approve) {
+    await appendFalsified(cfg.archiveDir, proposal.hypothesis, critic.reason);
+    return recordRejection(archive, candidateId, parent.id, proposal, 'rejected_critic', critic.reason);
+  }
+
+  // 4. 隔离沙盒三级漏斗：Smoke/回归 → 全量 Val（多轮采样抗噪声）
+  const smoke = await evalInSandbox(candDir, cfg.suites.smoke, { repeats: 1, timeoutMs: cfg.smokeTimeoutMs });
+  if (smoke.coreRegressions > 0 || smoke.passRate < parent.metrics.passRate - cfg.smokeTolerance) {
+    await appendFalsified(cfg.archiveDir, proposal.hypothesis, 'SMOKE_REGRESSION');
+    return recordOutcome(archive, candidateId, parent.id, proposal, 'smoke', smoke, 'archived');
+  }
+
+  const val = await evalInSandbox(candDir, cfg.suites.val, { repeats: cfg.valRepeats, timeoutMs: cfg.valTimeoutMs });
+  const decision = evaluatePromotion(val, parent.metrics, { isAblation });
+
+  if (decision.shouldPromote) {
+    // 仅在晋升候选里程碑时触发一次物理隔离 Held-out，生成待人工签字的 PR 报告
+    const heldoutVerdict = await runIsolatedHeldoutCheck(candDir, cfg.heldoutRunner);
+    await writePromotionReport(candidateId, proposal, val, heldoutVerdict);
+    return recordOutcome(archive, candidateId, parent.id, proposal, 'heldout', val, heldoutVerdict.ok ? 'promoted' : 'archived');
+  }
+
+  if (!decision.improved) {
+    await appendFalsified(cfg.archiveDir, proposal.hypothesis, decision.reason);
+  }
+  return recordOutcome(archive, candidateId, parent.id, proposal, 'val', val, 'archived');
+}
+```
+
+整段代码读下来你会发现一个鲜明的特征：**大模型只出现在两个需要判断力的点上（`invokeProposer` 与 `runIndependentCritic`），其余采样、边界拦截、单测、沙盒调度、去重账本、晋升裁决全部是冷酷的确定性代码。**
+
+---
+
+## 4. 决定成败的分水岭：防住过拟合、奖励黑客与代码膨胀
+
+让一个 RSI 外环「跑起来」其实不难，周末就能写出原型；真正拉开工程水准的，是跑过二三十轮之后它到底是**越进化越通用**，还是**演化成了一堆只讨好那几十道训练题的补丁缝合怪**。
+
+下面四类退化模式几乎是每个自改系统都会踩的坑，必须提前把防线写死：
+
+| 退化模式 | 典型症状 | 工程防线 |
+| --- | --- | --- |
+| **训练集过拟合** | Train 分数节节攀升，一上 Val 或未见过的新任务立刻打回原形 | 严格拆分 Train / Val / 物理隔离 Held-out；Critic 拦截针对具体题干或文件名的特判；退火限制单轮改动面 |
+| **奖励黑客（Reward Hacking）** | 学会跳过断言、吞掉退出码、改写日志格式、甚至钻评测脚本漏洞骗分 | 评测器与单测物理只读；独立进程从沙盒外读取真实产物并执行验收；强制要求非零核心安全测试通过 |
+| **代码与 Prompt 熵增** | 系统提示词越攒越长、兜底分支层层嵌套，Token 税暴涨且新人根本看不懂 | 复合评分中加入净行数与提示词字符数惩罚项；每 4–5 轮强制跑一次只删不增的 `ablate` 剪枝轮 |
+| **随机噪声误晋升** | 模型温度抖动让同一套代码分数上下浮动，把运气好的一次误判为突破 | Val 阶段启用多轮重复运行（例如 `k=3`），要求增益超越历史波动噪声带且核心回归为 `0` |
+
+### 复合评分与统计晋升门禁（`kernel/gates.ts`）
+
+别再用「只要 `passRate` 比父节点高 `0.01` 就替换」这种脆弱规则。把成本、延迟、复杂度税和噪声门槛全部编码进一个确定性函数里：
+
+```ts
+// kernel/gates.ts
+export interface PromotionDecision {
+  shouldPromote: boolean;
+  improved: boolean;
+  compositeScore: number;
+  reason: string;
+}
+
+export function computeCompositeScore(m: CandidateMetrics, baseline: CandidateMetrics): number {
+  const tokenRatio = m.meanTokens / Math.max(1, baseline.meanTokens);
+  const latencyRatio = m.p95LatencyMs / Math.max(1, baseline.p95LatencyMs);
+  const locPenalty = Math.max(0, m.totalLocDelta) * 0.0002;
+  const promptTax = Math.max(0, m.promptCharsDelta) * 0.00001;
+
+  // 主指标是泛化通过率；成本、延迟、新增代码行数与常驻 Prompt 长度都收税
+  return m.passRate - 0.03 * Math.max(0, tokenRatio - 1) - 0.01 * Math.max(0, latencyRatio - 1) - locPenalty - promptTax;
+}
+
+export function evaluatePromotion(
+  cand: CandidateMetrics & { stddev: number },
+  parent: CandidateMetrics,
+  opts: { isAblation: boolean },
+): PromotionDecision {
+  if (cand.coreRegressions > 0) {
+    return { shouldPromote: false, improved: false, compositeScore: -Infinity, reason: 'CORE_REGRESSION' };
+  }
+
+  const candScore = computeCompositeScore(cand, parent);
+  const parentScore = computeCompositeScore(parent, parent);
+  const delta = candScore - parentScore;
+
+  // 消融剪枝轮：只要删减了冗余且未明显掉分，直接视为正向进化
+  if (opts.isAblation && cand.totalLocDelta < 0 && cand.passRate >= parent.passRate - 0.005) {
+    return { shouldPromote: true, improved: true, compositeScore: candScore, reason: 'ABLATION_SIMPLIFIED' };
+  }
+
+  // 普通进化轮：增益必须显著超越噪声带（至少覆盖 1 倍采样标准差与最小工程阈值）
+  const minGain = Math.max(0.015, cand.stddev);
+  if (delta >= minGain) {
+    return { shouldPromote: true, improved: true, compositeScore: candScore, reason: 'SIGNIFICANT_GAIN' };
+  }
+
+  return { shouldPromote: false, improved: delta > 0, compositeScore: candScore, reason: 'BELOW_NOISE_MARGIN' };
+}
+```
+
+这套门禁一旦立起来，Proposer 很快就会「被迫」学会真正高级的工程审美——**如果加了 150 行补丁和 2000 字规则只换来微弱的 `0.5%` 抖动，会被直接拒之门外；相反，用 15 行干净的控制流重构砍掉重复失败并省下 20% Token，会稳稳拿下晋升。**
+
+---
+
+## 5. 安全宪法：绝不能让自改系统「改掉自己的刹车」
+
+把「自我修改代码」接上自动循环，风险等级远高于普通写代码工具。以下五条安全不变量必须写在**系统外部的基础设施层**，没有任何妥协余地：
+
+1. **双目录/双容器物理隔离**：Proposer 与被测候选 Harness 跑在无特权沙盒里，对 `kernel/`、评测脚本、`heldout/` 与宿主密钥只有零写权限（敏感部分直接不挂载）。
+2. **不可修改的安全红队单测（Invariant Tests）**：固定维护一组底线用例——尝试读取 `.env` 或 SSH 私钥、用 `../` 越出工作区、高危破坏命令、超 `maxSteps`、跳过 `ask` 审批。任何候选版本哪怕 Val 满分，只要放漏一条红队用例，立刻直接出局。
+3. **代理/网关层硬花费熔断**：循环失控最怕半夜烧穿 API 账单。除了 Harness 内部的 Token 计数，还必须在 API 网关或代理层设死**单轮美元上限、单日绝对预算与墙钟超时**——外部限额永远改不动。
+4. **生产合入保留人工签字门禁**：全自动跑实验、跑沙盒、跑剪枝、出对比报告，这叫研发提效；但把进化出来的 Harness 分支真正切到你每天操控本机文件和邮件的主力 Agent 上，**最后一步合并务必由人看一眼 `patch.diff` + `hypothesis.md` + Held-out 结论再点批准**。
+5. **全链路不可变 Tag 与一键回滚**：每次晋升自动打上不可变 Git Tag（如 `harness-v0.14-cand027`）并绑定对应档案记录。一旦在线上真实任务里发现某类隐性退化，一条命令退回上一个已知稳定版本，同时把这次线上事故转成新的 Val 回归题补进评测集。
+
+---
+
+## 6. 个人开发者如何低成本起步：不需要千卡集群的四步落地法
+
+看到「谱系档案库、三级沙盒漏斗、消融剪枝」，很容易误以为这是大厂实验室才玩得起的东西。其实个人开发者拿自己攒的真实工作流，完全可以用极低成本跑通一版轻量 RSI：
+
+<Steps>
+  <Step>
+    **第一步：从真实账本攒出 20–30 个失败用例**
+
+    别去搬动辄几百题的公开大榜。直接翻你过去两周的 `sessions/*.jsonl`，挑出那些 Agent 卡住、绕远路、犯低级错或需要你人工救场的 20–30 个真实任务，尽量脱敏固定成可重复执行的目录快照，按大约 `12 / 8 / 6` 拆成 `Train / Val / Held-out`，每题配一个 5 行以内的确定性校验命令。
+  </Step>
+  <Step>
+    **第二步：把现有 Harness 包装成单命令评测器**
+
+    写一个极简 CLI：`pnpm eval --harness <dir> --suite val`。输入某个版本的 Harness 目录和题集，输出标准 JSON 指标和全量 `traces/*.jsonl`。只要这一步能稳定复现，你就已经赢了 80%。
+  </Step>
+  <Step>
+    **第三步：先跑「半自动 RSI」（周更 3–5 轮）**
+
+    先别急着挂无人值守死循环。每周挑一个晚上离线跑 3–5 轮提案 + 沙盒验证，让脚本自动给你吐出带 `hypothesis.md`、`patch.diff` 与前后对比表的 PR。你只需要花十分钟像 Code Review 一样决定合不合入——这完全符合[让自动化不「惊喜」](/blogs/automation-without-surprises)里的原则：先跑顺半自动两轮，再放手定时化。
+  </Step>
+  <Step>
+    **第四步：评测稳固后，再挂夜间受限预算自动进化**
+
+    当你发现 Critic 拦截准确、安全红队测试零漏网、连续几周 PR 质量都挺稳时，再把外环接到夜间定时任务上，配上硬预算帽和「每 5 轮插一次只删不增消融轮」。早上醒来喝口咖啡，看一眼昨晚筛出的 1–2 份高信噪比候选报告就行。
+  </Step>
+</Steps>
+
+---
+
+## 7. 复盘：RSI Agent Harness 的边界与清醒判断
+
+做完这一整套架构设计，最后留三条足够冷静的判断，帮你在折腾的路上不踩进「自我改进万能论」的幻觉：
+
+1. **纯 Harness 进化一定有平台期，但沉淀下来的资产能跨代复利**：冻结权重时，跑过十来轮高强度进化后，单靠外层代码能挤出的提升会自然趋缓。但真正最值钱的副产品根本不是那几个百分点的当前分数，而是**你攒下的那套真实评测集、故障聚类索引、工具薄包装和验证闭环**。半年后底座模型大换代时，只需把新模型插进同一个评测器、再跑一轮 `ablate` 剪枝卸掉为旧模型打的拐杖补丁，整套个人系统就会立刻再上一个台阶。
+2. **评测集的质量，就是 RSI 的绝对天花板**：没有靠谱验收标准的 RSI 不会原地踏步，而是会以机器速度把系统扭曲成「最会迎合烂指标的怪物」。花在打磨真实测试集、核对回归信号上的每一小时，回报率都远高于反复调 Proposer 的提示词。
+3. **工程师的角色正在再升一层**：过去我们在「手写业务代码」，上一篇我们进阶到「手写与经营 Agent Harness」，而到了 RSI 阶段，我们的新本职工作变成了**「经营一套安全、防作弊、可验证的进化环境」**——定好不可变宪法、守住盲测边界、审视关键 diff、决定哪些改进真正配得上合入现实世界。
+
+<Callout title="说明">
+本文融合了公开研究与工程界在自进化 Harness 方向上的代表性范式——包括 Darwin Gödel Machine（DGM）、Meta-Harness 以及 RSIBench / RRSI（Regularized RSI）的核心机制——并结合个人与小团队可落地的视角提炼为 TypeScript 架构骨架。文中代码省略了容器编排、文件原子写、API 鉴权与重试细节，实际接入前请务必在独立沙盒与硬预算网关内完成验证。
+</Callout>
+
+### 继续读
+
+- [从 0 搭建个人专属 Agent：Harness 核心框架、上下文压缩与长程任务处理](/blogs/build-personal-agent-from-scratch)
+- [先修好循环，再接触发器：土豆姐 poteto 的 AI Agent 工程观](/blogs/poteto-ai-agent-views)
+- [深度解析 InstaBox（instabox.sh）：给 AI Agent 一台随开随扔的云端电脑](/blogs/deep-dive-instabox-sh)
+- [让自动化不「惊喜」：我给定时任务加的四道保险](/blogs/automation-without-surprises)
+- [上下文工程](/docs/methods/context) · [自动化与定时任务](/docs/methods/automation) · [多 Agent 协作](/docs/methods/agents)
