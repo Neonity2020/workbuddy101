@@ -157,6 +157,12 @@ export default function HomePage() {
               >
                 浏览实战用例
               </Link>
+              <Link
+                href="/blogs"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-5 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
+              >
+                阅读博客
+              </Link>
             </div>
             <div className="mx-auto mt-14 grid max-w-2xl grid-cols-3 gap-4 border-t border-fd-border/70 pt-8">
               {[

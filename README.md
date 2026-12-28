@@ -9,8 +9,9 @@
 - `content/docs/use-cases/`：代码巡检、文档站、定时简报、数据报表、并行调研、快速原型
 - `content/docs/templates/`：提示词模板、Skill 骨架、验收清单
 - `content/docs/about.mdx`：站点说明与更新记录
+- `content/blogs/`：独立博客系统（`/blogs`），含 `date`、`author`、`tags` frontmatter
 
-目录结构由各级 `meta.json` 的 `pages` 字段显式控制。
+文档目录结构由各级 `meta.json` 的 `pages` 字段显式控制；博客按 `date` 倒序排列并支持标签筛选，文档与博客共用同一搜索索引。
 
 ## 本地开发
 

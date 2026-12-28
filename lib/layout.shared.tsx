@@ -27,6 +27,12 @@ export function baseOptions(): BaseLayoutProps {
         on: 'nav',
       },
       {
+        type: 'main',
+        text: '博客',
+        url: '/blogs',
+        on: 'nav',
+      },
+      {
         type: 'menu',
         text: '文档',
         on: 'nav',
