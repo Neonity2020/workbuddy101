@@ -43,9 +43,16 @@ pnpm build
 
 新增页面只需在 `content/docs` 下添加 `.mdx` 文件（含 `title` 与 `description` frontmatter），并在对应目录的 `meta.json` 中登记文件名；内置搜索会自动索引新页面。
 
+## 部署（Netlify）
+
+仓库已包含 `netlify.toml`（构建命令 `pnpm build`、发布目录 `.next`、Next.js 官方运行时插件）。
+
+- **Git 自动部署**：在 Netlify 控制台选择 *Import from Git* 导入 `Neonity2020/workbuddy101`，配置自动识别，推送到 `main` 即自动构建发布。
+- **CLI 手动部署**：`netlify login` 后执行 `netlify init` 关联站点，之后 `netlify deploy --build` 预览、`netlify deploy --build --prod` 发布正式环境。
+
 ## SEO / GEO
 
-- 站点地址由 `NEXT_PUBLIC_SITE_URL` 决定，默认 `https://neonity2020.github.io/workbuddy101`，部署到自定义域名时设置该环境变量即可。
+- 站点地址优先取 `NEXT_PUBLIC_SITE_URL`，其次取 Netlify 构建环境自动注入的 `URL`（即站点主域名），最后回退到 `https://neonity2020.github.io/workbuddy101`；绑定自定义域名后建议在 Netlify 环境变量中将 `NEXT_PUBLIC_SITE_URL` 设为正式域名。
 - 已提供 `/sitemap.xml`、`/robots.txt`、`/opengraph-image`（OG 图）、规范链接与 OpenGraph/Twitter 卡片，以及 `WebSite`、`TechArticle`、`BlogPosting`、`BreadcrumbList`、`FAQPage` 等 JSON-LD 结构化数据。
 - 面向 AI 检索的 `/llms.txt`（目录与可引用摘要）与 `/llms-full.txt`（全文）会根据 MDX 内容自动生成。
 

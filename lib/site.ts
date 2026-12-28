@@ -3,10 +3,11 @@ export const siteConfig = {
   title: 'WorkBuddy 101 · 我的 WorkBuddy 生态实践手册',
   description:
     '记录我使用 WorkBuddy 生态的方法、工作流与真实用例：从上下文管理、Skills 沉淀、MCP 工具连接到自动化与多 Agent 协作。',
-  url: (process.env.NEXT_PUBLIC_SITE_URL || 'https://neonity2020.github.io/workbuddy101').replace(
-    /\/$/,
-    '',
-  ),
+  url: (
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    process.env.URL ||
+    'https://neonity2020.github.io/workbuddy101'
+  ).replace(/\/$/, ''),
   author: 'Neonity',
   wechat: '认知凤凰社',
   locale: 'zh_CN',
