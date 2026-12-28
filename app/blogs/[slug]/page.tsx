@@ -139,6 +139,12 @@ export async function generateMetadata(props: PageProps<'/blogs/[slug]'>) {
   const page = blogSource.getPage([slug]);
   if (!page) notFound();
 
+  // 本地优化封面会同时生成 1200×630 JPEG 供 og:image 使用，避免部分社交平台不支持 WebP
+  const ogCover =
+    page.data.cover?.startsWith('/covers/') && page.data.cover.endsWith('.webp')
+      ? page.data.cover.replace(/\.webp$/, '.jpg')
+      : page.data.cover;
+
   return createPageMetadata({
     title: page.data.title,
     description: page.data.description,
@@ -146,6 +152,6 @@ export async function generateMetadata(props: PageProps<'/blogs/[slug]'>) {
     type: 'article',
     publishedTime: page.data.date,
     tags: page.data.tags,
-    image: page.data.cover,
+    image: ogCover,
   });
 }

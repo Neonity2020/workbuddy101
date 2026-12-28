@@ -13,6 +13,18 @@
 
 文档目录结构由各级 `meta.json` 的 `pages` 字段显式控制；博客按 `date` 倒序排列并支持标签筛选，文档与博客共用同一搜索索引。博客文章支持可选的 `cover` frontmatter（图片 URL），用于文章页顶部展示、列表卡片缩略图与 OpenGraph 分享图。
 
+## 封面图优化
+
+图床上的原始 PNG 往往很大（例如 4480×2520 可达 8 MB），使用脚本可以自动压缩并转为 WebP 存到本地 `public/covers/`：
+
+```bash
+pnpm optimize:covers                                  # 扫描 content/blogs 中所有 cover 并自动改写 frontmatter
+pnpm optimize:covers https://.../cover.png            # 只优化指定 URL / 本地文件，不改文章
+pnpm optimize:covers --quality 75 --max-width 1440 --force  # 调参重压（可用 --dry-run 预览报告）
+```
+
+每张封面会生成两个文件：网页展示用的 `<slug>.webp`（默认宽度 ≤ 1600px、质量 80、保留原比例）和社交分享 `og:image` 专用的 `<slug>.jpg`（1200×630，避免部分平台不支持 WebP）。原图缓存在本地 `.cache/covers/`（已 gitignore），换参数重跑无需重新下载。
+
 ## 本地开发
 
 ```bash
