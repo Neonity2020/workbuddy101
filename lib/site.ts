@@ -6,7 +6,7 @@ export const siteConfig = {
   url: (
     process.env.NEXT_PUBLIC_SITE_URL ||
     process.env.URL ||
-    'https://neonity2020.github.io/workbuddy101'
+    'https://workbuddy101.org'
   ).replace(/\/$/, ''),
   author: 'Neonity',
   wechat: '认知凤凰社',

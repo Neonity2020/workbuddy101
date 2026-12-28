@@ -52,7 +52,7 @@ pnpm build
 
 ## SEO / GEO
 
-- 站点地址优先取 `NEXT_PUBLIC_SITE_URL`，其次取 Netlify 构建环境自动注入的 `URL`（即站点主域名），最后回退到 `https://neonity2020.github.io/workbuddy101`；绑定自定义域名后建议在 Netlify 环境变量中将 `NEXT_PUBLIC_SITE_URL` 设为正式域名。
+- 站点地址优先取 `NEXT_PUBLIC_SITE_URL`，其次取 Netlify 构建环境自动注入的 `URL`（即站点主域名），最后回退到 `https://workbuddy101.org`；更换域名时请同步更新 Netlify 环境变量 `NEXT_PUBLIC_SITE_URL` 并重新部署。
 - 已提供 `/sitemap.xml`、`/robots.txt`、`/opengraph-image`（OG 图）、规范链接与 OpenGraph/Twitter 卡片，以及 `WebSite`、`TechArticle`、`BlogPosting`、`BreadcrumbList`、`FAQPage` 等 JSON-LD 结构化数据。
 - 面向 AI 检索的 `/llms.txt`（目录与可引用摘要）与 `/llms-full.txt`（全文）会根据 MDX 内容自动生成。
 
