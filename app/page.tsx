@@ -8,13 +8,13 @@ import {
   Code2,
   FileSpreadsheet,
   GitBranch,
+  Github,
   Layers,
   Lightbulb,
   Sparkles,
   Workflow,
   Zap,
 } from 'lucide-react';
-import Image from 'next/image';
 import Link from 'next/link';
 import { createPageMetadata } from '@/lib/seo';
 import { JsonLd } from '@/components/json-ld';
@@ -181,72 +181,53 @@ export default function HomePage() {
         {/* Hero */}
         <section className="hero-glow relative overflow-hidden border-b border-fd-border/70">
           <div className="hero-grid pointer-events-none absolute inset-0 opacity-70" />
-          <div className="relative mx-auto max-w-6xl px-6 pt-14 pb-20 sm:pt-20 sm:pb-24 lg:pt-24 lg:pb-28">
-            <div className="grid items-center gap-10 lg:grid-cols-[1.25fr_1fr] lg:gap-6">
-              <div className="text-center lg:order-1 lg:text-left">
-                <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-fd-border bg-fd-card/80 px-3 py-1 text-xs font-medium text-fd-muted-foreground backdrop-blur">
-                  <Zap className="size-3.5 text-fd-primary" />
-                  个人实践笔记 · WorkBuddy 生态
+          <div className="relative mx-auto max-w-5xl px-6 pt-20 pb-24 text-center sm:pt-28 sm:pb-28">
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-fd-border bg-fd-card/80 px-3 py-1 text-xs font-medium text-fd-muted-foreground backdrop-blur">
+              <Zap className="size-3.5 text-fd-primary" />
+              个人实践笔记 · WorkBuddy 生态
+            </div>
+            <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight text-fd-foreground sm:text-6xl sm:leading-[1.12]">
+              把 AI 变成
+              <span className="bg-gradient-to-r from-fd-primary to-fd-ring bg-clip-text text-transparent">
+                可复用的工作能力
+              </span>
+            </h1>
+            <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-fd-muted-foreground sm:text-lg">
+              这里记录我使用 WorkBuddy 生态的方法与用例：如何组织上下文、沉淀 Skills、连接工具、编排自动化，
+              把每一次灵光一现变成稳定可复制的工作流。
+            </p>
+            <div className="mt-9 flex flex-wrap items-center justify-center gap-3">
+              <Link
+                href="/docs"
+                className="inline-flex h-10 items-center gap-2 rounded-lg bg-fd-primary px-5 text-sm font-medium text-fd-primary-foreground transition hover:opacity-90"
+              >
+                开始阅读
+                <ArrowRight className="size-4" />
+              </Link>
+              <Link
+                href="/docs/use-cases/code-review"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-5 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
+              >
+                浏览实战用例
+              </Link>
+              <Link
+                href="/blogs"
+                className="inline-flex h-10 items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-5 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
+              >
+                阅读博客
+              </Link>
+            </div>
+            <div className="mx-auto mt-14 grid max-w-2xl grid-cols-3 gap-4 border-t border-fd-border/70 pt-8">
+              {[
+                ['6', '核心方法'],
+                ['6', '真实用例'],
+                ['100%', '可直接复用'],
+              ].map(([value, label]) => (
+                <div key={label}>
+                  <div className="text-2xl font-semibold text-fd-foreground sm:text-3xl">{value}</div>
+                  <div className="mt-1 text-xs text-fd-muted-foreground sm:text-sm">{label}</div>
                 </div>
-                <h1 className="mx-auto max-w-3xl text-4xl font-bold tracking-tight text-fd-foreground sm:text-6xl sm:leading-[1.12] lg:mx-0 lg:text-5xl xl:text-6xl">
-                  把 AI 变成
-                  <span className="bg-gradient-to-r from-fd-primary to-fd-ring bg-clip-text text-transparent">
-                    可复用的工作能力
-                  </span>
-                </h1>
-                <p className="mx-auto mt-6 max-w-2xl text-base leading-8 text-fd-muted-foreground sm:text-lg lg:mx-0 lg:max-w-xl">
-                  这里记录我使用 WorkBuddy 生态的方法与用例：如何组织上下文、沉淀 Skills、连接工具、编排自动化，
-                  把每一次灵光一现变成稳定可复制的工作流。
-                </p>
-                <div className="mt-9 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
-                  <Link
-                    href="/docs"
-                    className="inline-flex h-10 items-center gap-2 rounded-lg bg-fd-primary px-5 text-sm font-medium text-fd-primary-foreground transition hover:opacity-90"
-                  >
-                    开始阅读
-                    <ArrowRight className="size-4" />
-                  </Link>
-                  <Link
-                    href="/docs/use-cases/code-review"
-                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-5 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
-                  >
-                    浏览实战用例
-                  </Link>
-                  <Link
-                    href="/blogs"
-                    className="inline-flex h-10 items-center gap-2 rounded-lg border border-fd-border bg-fd-background px-5 text-sm font-medium text-fd-foreground transition hover:bg-fd-accent"
-                  >
-                    阅读博客
-                  </Link>
-                </div>
-                <div className="mx-auto mt-12 grid max-w-xl grid-cols-3 gap-4 border-t border-fd-border/70 pt-8 lg:mx-0">
-                  {[
-                    ['6', '核心方法'],
-                    ['6', '真实用例'],
-                    ['100%', '可直接复用'],
-                  ].map(([value, label]) => (
-                    <div key={label} className="lg:text-left lg:pl-2">
-                      <div className="text-2xl font-semibold text-fd-foreground sm:text-3xl">{value}</div>
-                      <div className="mt-1 text-xs text-fd-muted-foreground sm:text-sm">{label}</div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div className="relative order-first flex items-center justify-center lg:order-2">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute inset-8 rounded-full bg-fd-primary/15 blur-3xl"
-                />
-                <Image
-                  src="/workbuddy-mascot.webp"
-                  alt="WorkBuddy 机器人助手"
-                  width={700}
-                  height={785}
-                  priority
-                  className="mascot-float relative z-10 h-auto w-44 max-w-none drop-shadow-2xl sm:w-56 lg:w-full lg:max-w-[400px]"
-                />
-              </div>
+              ))}
             </div>
           </div>
         </section>
@@ -401,7 +382,19 @@ export default function HomePage() {
             </div>
             <div className="mt-12 flex flex-wrap items-center justify-between gap-2 border-t border-fd-border/70 pt-6 text-xs text-fd-muted-foreground">
               <span>WorkBuddy 101 · 个人实践笔记，非官方站点 · WorkBuddy 徽标归腾讯所有</span>
-              <span>基于 Fumadocs 构建</span>
+              <span className="flex items-center gap-3">
+                <a
+                  href={siteConfig.github}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 transition hover:text-fd-primary"
+                >
+                  <Github className="size-3.5" />
+                  GitHub 仓库
+                </a>
+                <span>·</span>
+                <span>基于 Fumadocs 构建</span>
+              </span>
             </div>
           </div>
         </section>
