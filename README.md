@@ -43,6 +43,52 @@ pnpm build
 
 新增页面只需在 `content/docs` 下添加 `.mdx` 文件（含 `title` 与 `description` frontmatter），并在对应目录的 `meta.json` 中登记文件名；内置搜索会自动索引新页面。
 
+## 每日 AI 简报自动化
+
+每日简报的完整流程（调研最近 24 小时重要 AI 新闻、撰写、校验并发布）已固化为仓库技能：[`.agents/skills/daily-brief/SKILL.md`](.agents/skills/daily-brief/SKILL.md)，配套调研规范见 [`references/research-and-sources.md`](.agents/skills/daily-brief/references/research-and-sources.md)，脚本为 [`scripts/daily-brief.mjs`](.agents/skills/daily-brief/scripts/daily-brief.mjs)。
+
+产出文件为 `content/blogs/ai-daily-brief-YYYY-MM-DD.mdx`，日期以 `Asia/Shanghai` 当天为准；若同日文件已存在则默认跳过，不覆盖、不重复发布。
+
+### 手动运行与验证
+
+```bash
+# 1. 预检日期、同日文章与最近简报（避免重复选题/链接）
+node .agents/skills/daily-brief/scripts/daily-brief.mjs preflight
+
+# 2. 按技能调研并撰写当日文件后，先做源码校验
+node .agents/skills/daily-brief/scripts/daily-brief.mjs validate --source-only
+
+# 3. 发布（依次执行源码校验、pnpm build、pnpm typecheck、构建产物校验，全部通过后 commit 并 push main）
+node .agents/skills/daily-brief/scripts/daily-brief.mjs publish
+
+# 仅验证完整流程、不提交不推送（建议在临时分支或工作区使用测试日期）
+node .agents/skills/daily-brief/scripts/daily-brief.mjs publish --date 2026-12-31 --dry-run
+```
+
+`publish` 任一步失败都会非零退出且不会 push 半成品；可在输出中看到失败步骤与原因。补发指定日期可让代理加载该技能并传入 `--date YYYY-MM-DD`。
+
+### Multica 定时任务
+
+- 工作区项目 `workbuddy101` 下的 autopilot **AI 每日简报自动发布** 每天北京时间（`Asia/Shanghai`）`07:00` 触发，cron 为 `0 7 * * *`，执行模式为 `create_issue`，负责 agent 为 `coda`。每次运行创建一个 issue，由 agent 按技能执行并在 issue 评论中报告发布、跳过或失败原因。
+- 查看配置与运行历史：
+  ```bash
+  multica autopilot list --output json
+  multica autopilot get <autopilot-id> --output json
+  multica autopilot trigger-list <autopilot-id> --output json
+  multica autopilot runs <autopilot-id> --output json
+  ```
+- 调整触发时间（`<trigger-id>` 来自 `trigger-list`）：
+  ```bash
+  multica autopilot trigger-update <autopilot-id> <trigger-id> \
+    --cron "0 7 * * *" --timezone Asia/Shanghai --output json
+  ```
+- 暂停 / 恢复 / 停用：
+  ```bash
+  multica autopilot update <autopilot-id> --status paused --output json   # 暂停
+  multica autopilot update <autopilot-id> --status active --output json   # 恢复
+  multica autopilot delete <autopilot-id>                                 # 停用并删除（需确认）
+  ```
+
 ## 部署（Netlify）
 
 仓库已包含 `netlify.toml`（构建命令 `rm -rf .next && pnpm build`、发布目录 `.next`、Next.js 官方运行时插件）。
