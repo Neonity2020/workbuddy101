@@ -1,0 +1,495 @@
+---
+title: "Magpie 使用指南：用本地网关让 Claude Code、Codex 等 Agent 共用任意模型"
+description: "手上有 Claude Code、Codex、OpenCode 等多个 Agent，又订了好几家的模型套餐，却总在改配置、换 Key、等额度里打转。本文按「概念 → 上手 → 原理 → 进阶 → 排障」的顺序拆解 Magpie 这个本地网关，给出可直接照抄的安装、选型、路由组、观测与安全配置命令。"
+date: 2026-12-30
+author: Neonity
+tags: [AI Agent, 开发工具, 使用攻略, AI 编程]
+---
+
+很多人到了某个阶段，桌面和终端里会同时装着三四个编程 Agent：Claude Code 写代码、Codex 跑长任务、OpenCode 或 Pi 做实验。与此同时，手里的模型来源也越来越杂——Anthropic 的订阅、ChatGPT 的 Plus 套餐、DeepSeek / Kimi / 智谱的 API Key、公司发的 WorkBuddy 额度，偶尔还用 Ollama 跑个本地模型。
+
+麻烦在于：**每个 Agent 只认自己那套配置格式，每个供应商又各有一套 API 协议**。想用 Claude Code 调 DeepSeek，要改 `~/.claude/settings.json` 里的 `ANTHROPIC_BASE_URL`；想用 Codex 调 Kimi，要手写 `~/.codex/config.toml` 的 `[model_providers]`；哪天某个 Key 限流了，再把这套配置改到另一个 Key 上。改来改去，最后连哪个 Agent 在用哪个模型都记不清了。
+
+**Magpie** 想解决的正是这件事：它在本机跑一个网关，让所有 Agent 都只指向它，由它负责协议转换、模型路由、账号轮换和用量统计。这篇是一份从零上手的使用指南，按「概念 → 十分钟安装 → 配置原理 → 进阶用法 → 排障 → 安全边界」的顺序走一遍，末尾附一页命令速查。
+
+> **一句话总纲**：Magpie 用「一个本地网关 + 每 Agent 只改必要字段」的方式，把「哪个 Agent 用哪个模型」从一堆散落的配置文件里收回来，变成一张统一的模型选择表。
+
+---
+
+## 目录
+
+1. [先认清 Magpie：一个本地网关与四类角色](#1-先认清-magpie一个本地网关与四类角色)
+2. [十分钟上手：从安装到第一个模型](#2-十分钟上手从安装到第一个模型)
+3. [它到底改了什么：写入配置与协议转换](#3-它到底改了什么写入配置与协议转换)
+4. [进阶配置：把每个 Agent 调顺手](#4-进阶配置把每个-agent-调顺手)
+5. [路由组与多账号：额度用完自动换](#5-路由组与多账号额度用完自动换)
+6. [日常观测与运维：用量、额度、日志与后台服务](#6-日常观测与运维用量额度日志与后台服务)
+7. [常见故障速查](#7-常见故障速查)
+8. [安全、隐私与合规边界](#8-安全隐私与合规边界)
+9. [适用边界与替代方案](#9-适用边界与替代方案)
+10. [一页命令速查](#10-一页命令速查)
+
+---
+
+## 1. 先认清 Magpie：一个本地网关与四类角色
+
+Magpie 是一个 MIT 开源项目（源码在 [yetone/magpie](https://github.com/yetone/magpie)，发布包在 [yetone/magpie-releases](https://github.com/yetone/magpie-releases)），形态是菜单栏/托盘应用加主窗口，同时提供 TUI 和 CLI。它启动后会在本机监听 `127.0.0.1:3425`，对外提供四种 API 协议：**OpenAI Chat Completions、OpenAI Responses、Anthropic Messages、Gemini**，并在它们之间双向转换——包括流式输出、工具调用和思考过程。因此，只会说 Anthropic Messages 的 Claude Code，也能用上只会说 Responses 的 Codex 模型，反过来也一样。
+
+理解它只需要记住四类角色：
+
+| 角色 | 是什么 | 例子 |
+| --- | --- | --- |
+| **供应商（Provider）** | 模型从哪来：订阅账号、API Key 厂家、自定义兼容地址、本机模型 | Claude 订阅、ChatGPT、DeepSeek、Kimi、智谱 GLM、Ollama |
+| **Agent** | 用模型的工具，每行显示它当前选中的模型 | Claude Code、Codex、Gemini CLI、OpenCode、Pi |
+| **网关（Gateway）** | Agent 统一指向的本机地址，负责鉴权、协议转换、路由、记账 | `http://127.0.0.1:3425` |
+| **路由组（Routing group）** | 把多个模型或多个账号当成一个选择，按规则切换 | `group/<id>`、自动聚合的 `auto/<model>` |
+
+模型统一命名成 `provider/model`，比如 `deepseek/deepseek-v4-pro`、`claude/claude-opus-5-5`、`codex/gpt-5.5`。这个命名规则会贯穿全文：你在 CLI、配置、路由组里看到的所有模型名，都是这个格式；具体有哪些，以 `magpie models` 的输出为准。
+
+整体数据流大致是这样：
+
+```text
+  Claude Code ──┐  Anthropic Messages                  ┌──→ Anthropic / Claude 订阅   claude/…
+  Codex ────────┼── OpenAI Responses  ──┐              ├──→ ChatGPT / Copilot          codex/…
+  Gemini CLI ───┼── Gemini ─────────────┼→ 127.0.0.1:3425 ──→ DeepSeek / Kimi / GLM    deepseek/…
+  OpenCode ─────┘  Chat Completions ────┘   magpie 网关  ├──→ Ollama / LM Studio         ollama/…
+                                                         └──→ 自定义兼容地址              relay/…
+```
+
+有两点边界要先说清楚，免得误会：
+
+- **它是本机代理，不是云端中转**：提示词、回复、Key 和账号只会发给你实际使用的供应商，这条链路上没有 Magpie 自己的服务器。所以 Magpie 必须保持运行，关掉窗口后它会退到菜单栏/托盘（`magpie tray`），也可以装成后台服务（`magpie daemon install`）。
+- **它改的是配置文件，不是 Agent 本身**：选中模型后，Magpie 只改写该 Agent 配置里必要的几个字段，保留注释、顺序和其他设置；选回 Agent 自己的模型（或执行 `magpie <agent> default`）就能撤销。
+
+## 2. 十分钟上手：从安装到第一个模型
+
+<Steps>
+<Step>
+**安装**
+
+macOS / Linux 可以直接用官方安装脚本：
+
+```bash
+curl -fsSL https://usemagpie.ai/install.sh | sh
+```
+
+常用参数：`-s -- --proxy http://127.0.0.1:7890` 走代理下载，`--tui` 只装终端版（不装系统依赖），`--gui` 强制桌面版，`--uninstall` 卸载。也可以从官网下载页或 GitHub Releases 取安装包（macOS 是已签名并公证的 `.dmg`，Windows 是 `magpie.exe`，支持便携模式：在 exe 旁边放一个空的 `data` 目录即可）。Linux 上如果缺少 GTK 3 或 WebKitGTK 4.1，脚本会先说明要装什么再装桌面版，装不了就退回终端版并打印对应的安装命令。
+
+介意供应链的，发布文件附带由 GitHub Actions 通过 Sigstore 签名的 SLSA 构建来源证明，可以手动校验：
+
+```bash
+gh attestation verify magpie-darwin-arm64.dmg -R yetone/magpie-releases
+```
+</Step>
+
+<Step>
+**添加供应商**
+
+打开主窗口的「供应商」页，点「＋ 添加供应商」，按来源选一种方式：
+
+- **订阅登录**：Claude（Pro / Max / Team）、ChatGPT（Plus / Pro / Business）、GitHub Copilot、Gemini（Code Assist）等卡片点开后在浏览器里登录；Copilot 会给一个验证码，到 GitHub 页面输入即可。Cursor、Devin、Grok、WorkBuddy、ZCode、Qoder 等订阅类供应商已改为**插件**形式，在「插件」页安装并登录，旧账号按提示点「迁移到插件」即可保留账号、模型与 Agent 设置。
+- **API Key 预设**：DeepSeek、Kimi、智谱 GLM、Z.ai、MiniMax、Qwen、OpenRouter 等，选中后粘贴 Key。GLM 要分清按量计费和 Coding Plan 的端点，选错会报余额不足。
+- **本机模型**：Ollama、LM Studio，不需要 Key。
+- **自定义兼容地址**：填 OpenAI 兼容地址（以 `/v1` 结尾）和/或 Anthropic 兼容地址（填 `ANTHROPIC_BASE_URL` 那个根地址），再加 Key；支持哪种就填哪种，Agent 用自己原生的协议，剩下的交给 Magpie 转换。
+- **导入**：面板顶部的「导入…」会读取 Claude Code 的 `settings.json` 和 Codex 的 `config.toml`，只读取不修改，勾选要导入的供应商即可。
+
+Key 存在 `~/.config/magpie/providers.json`，只有当前用户可读。一个容易忽略的点：**Magpie 不会去读 Shell 环境变量里的 API Key**，想复用已有 Key 就手动粘贴或用「导入」。
+</Step>
+
+<Step>
+**给 Agent 选模型**
+
+在「Agent」页点某一行（比如 Claude Code）的模型名，会弹出分组列表：Agent 自带模型、路由组，然后才是各个供应商。可以打字过滤，也可以直接输入列表里没有的模型 ID。命令行等价操作：
+
+```bash
+magpie provider add deepseek sk-…          # 添加预设供应商
+magpie models                              # 列出所有可选的 provider/model
+magpie claude deepseek/deepseek-v4-pro     # 给 Claude Code 选模型
+magpie codex deepseek/deepseek-v4-pro      # 给 Codex 选模型
+```
+
+Claude Code 行还可以单独设置 opus / sonnet / haiku / fable 四档各自用哪个模型，下面第 4 节细说。
+</Step>
+
+<Step>
+**新开会话并验证**
+
+Agent 只在启动时读配置，所以改完模型后要**新开一个会话**；Codex 还要重启 Codex App（它在启动时生成模型列表）。然后用几条只读命令确认一切正常：
+
+```bash
+magpie ls        # 每个已发现 Agent 的当前模型与配置文件路径
+magpie doctor    # 只读体检：网关、供应商地址、账号/Key、模型、已连接 Agent、用量日志
+magpie log -f    # 跟踪 app.log
+```
+</Step>
+</Steps>
+
+装好之后，第一次对话建议看一眼 Magpie 的「路由」页：每一次请求去了哪个供应商、哪个账号、结果如何都会列出来，不放心的时候这是最直接的证据。
+
+## 3. 它到底改了什么：写入配置与协议转换
+
+知道 Magpie 往配置文件里写了什么，出问题时才知道去哪儿看、怎么手动还原。以用得最多的两个 Agent 为例：
+
+| Agent | 配置文件 | Magpie 写入的关键字段 |
+| --- | --- | --- |
+| **Claude Code** | `~/.claude/settings.json` | `env.ANTHROPIC_BASE_URL`（网关地址）、`env.ANTHROPIC_AUTH_TOKEN`（**Magpie 网关 Key，不是供应商 Key**）、`model`、`env.ANTHROPIC_DEFAULT_OPUS_MODEL` 等分档变量、`CLAUDE_CODE_MAX_OUTPUT_TOKENS`、必要时写 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` 与 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`、`modelPicker` 列表 |
+| **Codex** | `~/.codex/config.toml` | `model`、`model_reasoning_effort`、`openai_base_url`、`model_provider = "magpie"`、`model_catalog_json`（指向同目录的 `magpie-models.json`），以及 `[model_providers.magpie]` 表（`base_url`、`wire_api = "responses"`、网关 Key） |
+
+几个容易踩的细节：
+
+- **未知模型的上下文与输出上限**：Claude Code 对不认识的模型按 200K 上下文、32000 输出上限处理；Magpie 知道更大上限时会写进去，1M 上下文模型会在名字上标 `[1m]`。你在 `magpie ls` 里看到的 `workbuddy/deepseek-v4.1-flash[1m]` 就是这个标记。
+- **ChatGPT 登录不受影响**：Codex 用 ChatGPT 登录时，Magpie 保留 Codex 自己的 OpenAI 供应商和登录态，内置模型照常直连 OpenAI；只是把 `openai_base_url` 指到网关，并把 Magpie 的模型加到 `/model` 列表里。
+- **只改自己的键**：Magpie 每次都会重新读文件，只动自己相关的键，注释、顺序、缩进和其他设置原样保留，写入是原子的。你手动改别的配置不会冲突。
+- **会移除 `ANTHROPIC_MODEL`**：因为它会覆盖 `/model` 的选择。另外 `CLAUDE_CODE_USE_BEDROCK`、`CLAUDE_CODE_USE_VERTEX` 这类云开关如果写在 **Shell 配置**里，Claude Code 会直接发往对应云厂商、绕过 Magpie，需要从 Shell 配置文件里删掉。
+
+配置大致长这样（省略了网关 Key，示意用）：
+
+```toml
+# ~/.codex/config.toml（Magpie 作为 Codex 供应商时的关键几行）
+model = "deepseek/deepseek-v4-pro"
+model_provider = "magpie"
+model_catalog_json = "/Users/you/.codex/magpie-models.json"
+
+[model_providers.magpie]
+name = "magpie"
+base_url = "http://127.0.0.1:3425/v1"
+wire_api = "responses"
+```
+
+协议转换方面，有些供应商原生就说 Agent 需要的协议，请求会原样转发；其他的才由 Magpie 做双向翻译：
+
+| Agent 使用的协议 | 原生兼容的供应商（原样转发） | 需要 Magpie 转换的典型来源 |
+| --- | --- | --- |
+| Anthropic Messages（Claude Code） | DeepSeek、Kimi、Kimi Code、智谱 GLM、Z.ai、MiniMax、Qwen | ChatGPT 订阅、Copilot、Antigravity |
+| OpenAI Responses（Codex） | DeepSeek、智谱 GLM Coding Plan | Kimi、MiniMax、Qwen、Claude 订阅 |
+
+想还原时有两个办法：在界面上选回 Agent 自己的内置模型，或者直接运行：
+
+```bash
+magpie claude default   # 移除 Magpie 写入的键，恢复原来的 base URL、token 与分档模型
+magpie codex default    # 移除 model_provider、model_catalog_json 和网关地址
+```
+
+还有一个不常用但很实用的模式：**`claude-magpie`**。它只让当次会话通过 Magpie 运行，不改写 `~/.claude/settings.json`，日常的 `claude` 继续用你自己的账号。参数会原样透传（`claude-magpie --resume`、`claude-magpie -p "…"`）；先在「设置 › 命令行」里添加 `magpie` 命令，它就会把 `claude-magpie` 放到 PATH 旁边（已安装的也可以执行 `magpie claude launcher add`）。
+
+## 4. 进阶配置：把每个 Agent 调顺手
+
+### 4.1 Claude Code 的四档模型映射
+
+Claude Code 按档位请求模型：`opus`、`sonnet`、`haiku`、`fable`，像会话标题、Explore 子代理这类小任务走 `haiku`。Magpie 会把这些档位映射成环境变量：
+
+| 档位 | 环境变量 | 默认 |
+| --- | --- | --- |
+| opus | `ANTHROPIC_DEFAULT_OPUS_MODEL` | 跟随主模型 |
+| sonnet | `ANTHROPIC_DEFAULT_SONNET_MODEL` | 跟随主模型 |
+| haiku | `ANTHROPIC_DEFAULT_HAIKU_MODEL`、`ANTHROPIC_SMALL_FAST_MODEL` | 跟随主模型（主模型是 Claude 时用同供应商的 Haiku） |
+| fable | `ANTHROPIC_DEFAULT_FABLE_MODEL` | 主模型不是 Fable 时不设置 |
+
+如果主模型选了 DeepSeek，四档默认全部跑 DeepSeek；建议把 `haiku` 单独指向一个便宜快速的模型，省掉很多不必要的开销：
+
+```bash
+magpie claude haiku deepseek/deepseek-v4-flash   # 小任务走便宜模型
+magpie claude haiku ""                           # 清空，恢复跟随主模型
+```
+
+前提是主模型已经切到 Magpie 路由的模型，分档覆盖也只能选 Magpie 能路由的模型。
+
+### 4.2 推理强度与快速模式
+
+**推理强度（Reasoning effort）**：Codex 行在模型列表下面有滑杆，`/model` 列表里也会标注每个模型支持的档位；命令行对应 `magpie codex effort high`。在路由组规则里也可以用 `use-effort=low` 或界面上的「⋯ → 设定推理强度」指定，Magpie 会发送该模型最接近的支持档位。
+
+**快速模式（Fast mode）**：模型列表里星标旁边的闪电按钮，会给支持快速模式的模型加上 `service_tier: "priority"`（与 Codex 的 `/fast` 等价），Claude 则发送 `speed: "fast"`。支持范围包括 ChatGPT（Codex）的 GPT 模型、OpenAI Key 的 GPT 与 o 系列、有快速版本的 Cursor 模型、Anthropic Key 的 Claude Opus，以及插件声明支持 priority 的模型；ChatGPT 账号支持 Ultra 时再次点击可切到 Ultrafast。命令行：
+
+```bash
+magpie codex fast codex/gpt-5.5 on      # on | off | ultra
+```
+
+快速模式是按量或按倍率计费的，日常批量任务建议关掉，只在交互式排障时开。
+
+### 4.3 自定义模型 ID 与同名聚合
+
+现实里的模型 ID 经常带后缀，比如中转商给的 `grok-4.6@500k`。不想让这些名字泄露到列表、路由和统计里，可以映射成标准 ID：
+
+```bash
+magpie model id relay/grok-4.6@500k grok-4.6   # 对外统一叫 grok-4.6，发给厂商仍是原名
+magpie model ids                                # 查看现有映射
+magpie model id relay/grok-4.6@500k --reset     # 取消映射
+```
+
+同名模型来自多个供应商时，Magpie 会自动聚合为 `auto/<model>`（例如 `auto/deepseek-v4.1-flash`），选它就能同时使用多个来源，旧的 `group/auto-…` 写法仍然有效。不想聚合的可以用 `magpie group rm` 隐藏。类似的小命令还有 `magpie model name <provider/model> <名称>` 改显示名、`magpie model efforts` 手动声明推理档位、`magpie model api` 指定某个模型走哪种 API。
+
+### 4.4 Claude Code 的几个已知边界
+
+这一节是踩坑高发区，单独列出来：
+
+- **Auto mode 的检查**：用 Claude 订阅或 Anthropic API Key 时，auto mode 的安全检查在 Anthropic 服务端完成。换成其他模型后，Claude Code 会通过 Magpie 用你在 Claude Code 行里指定的模型来做检查。官方文档写明，第三方模型的这项检查计划在 Claude Code 2.1.345+ 中于 **2027-02-16 18:00 UTC（北京时间 2027-02-17 02:00）** 停止。之后的建议是「手动模式 + allow 规则」，脚本场景用 `dontAsk` 加白名单：
+
+  ```json
+  {
+    "permissions": {
+      "defaultMode": "manual",
+      "allow": ["Bash(npm test)", "Bash(git diff *)"]
+    }
+  }
+  ```
+
+- **Code Mode 不支持走 Magpie**：Claude Code 只在直连 Anthropic API 时启用 Code Mode，非 `api.anthropic.com` 的 `ANTHROPIC_BASE_URL` 或设置了 `ANTHROPIC_AUTH_TOKEN` 都会退回普通工具并给出提示。要用 Code Mode，就选回 Claude 自己的模型、直连 Anthropic，再用 `CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1` 启动。另外别在 Agent 页关掉 Claude Code 的遥测，Code Mode 需要下载特性开关。
+- **claude.ai 登录模式**：默认用 Magpie 的 Key，连接期间 Claude Code 会退出 claude.ai 登录，`/usage` 套餐额度、连接器和 `/teleport` 不可用；切到 claude.ai 模式则保留登录，Magpie 不转发它。Remote Control 和 ultrareview 两种模式下都不可用。
+- **GLM Coding Plan 报余额不足**：多半是用了按量计费的端点，换回 Coding Plan 对应的端点就好。
+
+### 4.5 方案（Profiles）：一键切换整套设置
+
+同时维护「写代码」「写文档」「离线」几套组合时，用方案比一个个改快得多：
+
+```bash
+magpie save work      # 把当前所有 Agent 的设置存成方案
+magpie use work       # 一键切换回去
+magpie profiles       # 列出所有方案
+```
+
+界面入口在「Agent」页底部的「＋ 保存当前」，当前生效的方案会打 ✓，手动改过设置后 ✓ 会消失。
+
+## 5. 路由组与多账号：额度用完自动换
+
+单个供应商只有一个账号时，这一节可以跳过。一旦你手上有多个账号、多个 Key，或者同一个模型能从不同供应商拿到，路由组就开始值回票价了。
+
+**多账号与备用模型**：再点一次订阅卡片（或再执行一次 `magpie accounts add codex`）就能加第二个账号；展开供应商行勾选要参与路由的账号即可。供应商的「备用（Fallback）」可以列出额度耗尽、被限流或不可用时要改用的模型：
+
+```bash
+magpie accounts                       # 每个订阅账号的额度使用与重置时间
+magpie accounts add codex             # 再登录一个 ChatGPT 账号
+magpie accounts switch claude next    # 让 Claude Code 切到下一个还有额度的账号
+magpie provider fallback deepseek kimi/kimi-k2.5   # DeepSeek 不可用时改用 Kimi
+```
+
+**路由组**：把若干模型当成一个选择，ID 是 `group/<id>`，在模型列表的「路由组」分组里出现。常用命令：
+
+```bash
+# 建一个「Opus 到处跑」组：Claude 订阅 + Copilot 里的 Opus，按顺序、会话内保持不变
+magpie group add "Opus anywhere" models=claude/claude-opus-5-5,copilot/claude-opus-5.5 routing=order stays=session
+magpie group set opus-anywhere models+=openrouter/anthropic/claude-opus-5.5
+magpie group rule add opus-anywhere use=deepseek/deepseek-v4-flash compact
+magpie claude group/opus-anywhere
+```
+
+路由模式决定「同一时刻该用谁」：
+
+| 模式 | 行为 | 适合场景 |
+| --- | --- | --- |
+| `smart` 额度优先（默认） | 账号/Key 一起排序；有额度的订阅里，最早重置的优先 | 多个订阅账号混用 |
+| `order` 按顺序 | 第一个不能用才换下一个 | 主备关系明确 |
+| `drain` 用完再换 | 用光一个再换下一个并停留，不切回 | 想把某个账号的额度彻底用干净 |
+| `pace-drain` 到期前逐个用完 | 按「剩余额度 ÷ 距到期小时数」挑账号，用完或出错再换 | 临近重置日清额度 |
+| `rotate` 轮流 | 每条消息换下一个账号/Key | 分散限流压力 |
+| `usage` 用量少的优先 | 剩余额度最高的优先 | 均衡消耗 |
+| `pace` 到期前用完 | 同样按剩余额度 ÷ 剩余小时数排序，但可中途切换 | 订阅额度最大化利用 |
+| `weight` 按权重 | 成员权重 1–1000，均匀交错 | Max 账号权重 5、Pro 账号权重 1 |
+| `fast` 速度优先 | 按首字延迟和输出速度挑最近的更快通道 | 交互式编码，对延迟敏感 |
+
+组专属的还有 `cheap`（最便宜优先，按每百万 token 输入/输出价计算，能识别部分厂家的分时段价格）、`expiring`（免费额度先到期先用）、`free-cheap`（先免费再最便宜）、`fit`（小上下文优先，把大窗口留给长请求）。
+
+**会话保持（`stays=`）** 决定一次对话里能换几次账号：`auto`（默认，一轮对话内不换，跨轮次在缓存还值得保留时不换）、`session`（整个会话不变，新会话自动分散到用得最少的账号）、`turn`（只在 Agent 返回工具结果期间不换）、`off`（每次请求都重新路由）、`strict`（绝不换账号，超额度也直接报错）。
+
+**规则（Rules）** 可以按条件把某类轮次发给指定模型，条件是「全部满足」才生效：
+
+```bash
+# 累计 token 超过 150k 的轮次改用更便宜的模型（记得给模型窗口留余量）
+magpie group rule add opus-anywhere use=deepseek/deepseek-v4-flash tokens=150k
+# 让意图分类器判断这轮只是简单问题，是的话用便宜模型
+magpie group rule add opus-anywhere use=copilot/claude-opus-5.5 intent="一个简单问题" classifier=groq/llama-3.1-8b-instant
+# Agent 压缩上下文（如 /compact）时，让便宜模型写摘要
+magpie group rule add opus-anywhere use=deepseek/deepseek-v4-flash compact
+# 在指定目录里工作时固定走某个模型
+magpie group rule add opus-anywhere use=kimi/kimi-k2.6 folders=~/oss,"~/My Project"
+# 工作日 14:00–18:00 暂停某个模型参与路由
+magpie group rule add opus-anywhere pause=copilot/claude-opus-5.5 time=14:00-18:00 days=mon-fri
+```
+
+关于意图路由有一条隐私相关的细节：**每轮只会把当前这条消息发给分类器，不发送整个对话**；分类器可以选择任何 Magpie 模型，推荐小而快的非推理模型。超时（默认 15 秒）或出错时视为条件不匹配，按正常顺序路由。压缩上下文触发的规则则让对话保持原模型，只让摘要由便宜模型来写。路由组的嵌套、`magpie group rule opus-anywhere` 查看规则、`magpie route <id>` 复盘某次请求为什么走了那条路，都可以在需要时再查。
+
+## 6. 日常观测与运维：用量、额度、日志与后台服务
+
+Magpie 自带的观测能力比大多数人用得到的多，挑最实用的几项：
+
+```bash
+magpie usage 7d          # 近 7 天按 Agent、模型、账号的 token、缓存命中、费用估算
+magpie usage --csv today # 每一条请求的 CSV 明细：请求的模型、实际发送/服务的模型、token、耗时、状态、账号
+magpie quota             # 每个订阅、套餐、Key 余额还剩多少
+magpie sessions          # 最近的 Claude Code、Codex、OpenCode、Pi 会话及花费
+magpie status            # 当前哪个进程在提供网关：角色、pid、版本、监听地址
+```
+
+界面上对应的三个页面也值得定期看：
+
+- **用量**：按 Agent 和模型统计 token、缓存命中与费用，可按今天 / 7 天 / 30 天 / 全部筛选；顶部是各订阅的已用额度与重置时间。
+- **上下文**：看每次请求的提示词构成——系统提示、工具定义（一个 MCP 服务器的工具算一项）、指令文件与 Skills、工具读过的文件、其他工具输出、对话本身，各占上下文窗口的多少；每个 Agent 有一个 0–100 分和「起步轻」「MCP 偏重」之类的标签。原始文本最多保留最近 10 次请求，只在内存里，退出即失。
+- **路由**：实时显示每次请求由谁应答、为什么，是排障时最有用的页面。
+
+要说明的是：**Agent 直接发给自己供应商的请求不经过 Magpie，不会被统计**；比如 Codex 用 ChatGPT 登录、选内置模型直连 OpenAI 时，这部分花费不出现在 Magpie 里。
+
+**不需要开窗口的几种跑法**：
+
+| 命令 | 作用 |
+| --- | --- |
+| `magpie tray` | 只启动菜单栏/托盘图标，可设为登录项 |
+| `magpie daemon install` | 安装成系统服务（macOS 用 launchd，Linux 用 systemd --user），开机或登录即启动、崩溃自动拉起 |
+| `magpie daemon install --web` | 服务同时提供浏览器页面，`magpie daemon status` 打印链接 |
+| `magpie serve` | 只运行网关 |
+| `magpie web` | 在浏览器里打开主窗口（无桌面环境、WSL、SSH 服务器可用）；每次启动一个新 Key，设置 `MAGPIE_WEB_KEY` 可固定 |
+| `magpie tui` | 终端界面 |
+
+**日志**：macOS 在 `~/Library/Logs/magpie/app.log`，Windows 在 `%LOCALAPPDATA%\magpie\logs\app.log`，Linux 在 `~/.local/state/magpie/app.log`；`magpie log` 打印路径，`magpie log -f` 跟踪。日志只记录 Magpie 做了什么和遇到的错误，不含 Key、提示词和回复，且 5 MiB 轮转、最多保留两个文件。
+
+**数据与备份**：设置、供应商、用量都在 `~/.config/magpie`（Windows 是 `C:\Users\<你>\.config\magpie`），每日自动备份存在其中的 `auto-backups`。想扛住重装系统，在「设置 › 同步与备份 › 备份文件夹」里换个另一块磁盘或云同步目录；也可以用 CLI 加口令加密后同步到 WebDAV、S3、Azure Blob 或 GitHub 仓库（`magpie backup` / `magpie restore`）：
+
+```bash
+magpie backup magpie-2026-12-30.magpie          # 供应商、Key、设置、方案、库与用量历史，口令加密
+magpie backup --sign-ins --no-usage backup.magpie  # 需要带上订阅登录态时
+magpie restore magpie-2026-12-30.magpie
+```
+
+注意默认备份**不包含 API Key**；带上 `--sign-ins` 才会附上订阅和插件的登录信息（仍用口令加密）。用 `magpie data move <文件夹>` 可以把数据目录整体移到别的磁盘（原位置留一个链接），Windows 便携模式（exe 旁放 `data` 目录）则让所有文件都留在同一个文件夹里。
+
+## 7. 常见故障速查
+
+遇到问题先看三样：**路由页**（请求到底发出去没有）、`magpie doctor`（只读体检，不改动、不调用模型）、`magpie log -f`（app.log）。下面是最常见的几类：
+
+| 现象 | 原因 | 处理 |
+| --- | --- | --- |
+| Agent 报 502 或连不上，但路由页没有任何记录 | 企业代理（Surge、Clash/mihomo 等）的系统代理、TUN 或增强模式拦截了对 `127.0.0.1:3425` 的请求；只在 `skip-proxy` 里列出本地地址往往不够 | 在规则最前面加本地直连规则（见下方代码块），然后从 Agent 重试 |
+| 401 / 403 | 供应商拒绝 Key 或登录过期；或 Magpie 自己拒绝（`model disabled`、`model not allowed for the gateway key`、`gateway_key_mcp_only` 等） | 前一种重新登录或换 Key，Magpie 会自动暂停该账号并尝试下一个；后一种检查模型开关、网关 Key 的模型/MCP 权限 |
+| 429 | 额度耗尽、余额不足或触发限流 | 见下方「429 冷却时间」；也可以加账号或配 fallback 模型 |
+| 404 `magpie knows no model "…"` | 模型名不在 `magpie models` 里，或模型/供应商被关掉了 | 用 `provider/model`、路由组 ID/名称或 `magpie models` 查到的名字；重新启用供应商或模型 |
+| Agent 还是用旧模型 | 运行中的会话保留启动时的模型；Codex 启动时生成模型列表 | 新开会话；重启 Codex App；检查 Shell 里有没有 `CLAUDE_CODE_USE_BEDROCK` / `CLAUDE_CODE_USE_VERTEX` |
+| 端口 3425 被占用 | 另一个程序或另一个 Magpie 占用了；Windows 的 Hyper-V / WSL / Docker 保留端口段 `netstat` 看不到 | 「设置 › 网络与共享 › 网关地址」换端口（1024–65535），已连接的 Agent 会跟着迁移；Windows 也可以管理员执行 `net stop winnat` 后 `net start winnat` |
+| GLM Coding Plan 报余额不足 | Key 与端点不匹配 | 换成 Coding Plan 对应的端点 |
+| 供应商返回 502「not an API reply」 | Base URL 指向了网站页面而不是 API 地址（比如收到登录页或 Cloudflare 挑战页） | 核对厂商文档，确认地址是否要以 `/v1` 结尾 |
+
+代理放行本地网关的规则（放在其他规则之前）：
+
+```text
+# Surge
+IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+IP-CIDR6,::1/128,DIRECT,no-resolve
+
+# Clash / mihomo：放进 rules: 下面，每行前面加 "- "
+- IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+- IP-CIDR6,::1/128,DIRECT,no-resolve
+```
+
+**429 冷却时间**：供应商给出重置时间就停到重置；限流带 `Retry-After` 就停到那个时间；余额不足按 30 分钟 → 2 小时 → 8 小时 → 1 天 → 3 天 → 1 周逐次加长；其他失败从 1 分钟起步逐次翻倍、最长 10 分钟（限流类最长 30 分钟）。暂停状态在重启后仍然保留，想提前恢复点「立即重试」或者：
+
+```bash
+magpie provider rest-cap deepseek 4h    # 限制自动暂停的最长时间
+magpie doctor                           # 查看每个供应商地址、Key、账号与模型的状态
+```
+
+## 8. 安全、隐私与合规边界
+
+使用一个会接触你所有 Key 和订阅登录态的本机网关，值得花两分钟把边界看清楚：
+
+- **数据路径**：网关跑在本机，提示词、回复、Key 和账号只发给你实际使用的供应商，链路上没有 Magpie 运营的中间服务器。供应商的 Key 存在 `~/.config/magpie/providers.json`（仅当前用户可读）；Magpie 不读取 Shell 环境变量里的 Key；Agent 配置里拿到的是网关 Key，不是供应商 Key。
+- **遥测**：官方发行版每天发送一次用量上报——随机生成的本地 ID、Magpie 版本和操作系统、使用了哪些 Agent / 供应商 / 模型（使用 Magpie 自己的 ID，如 `claude`、`deepseek`、`deepseek/deepseek-v4`）及次数；自定义供应商和模型只记为 `custom`。不发送名称、Base URL、账号、Key、提示词和用量明细。可以在「设置 › 隐私与安全 › 分享我用的 agent、provider、模型和插件」里关闭，或用环境变量 `DO_NOT_TRACK=1` / `MAGPIE_NO_STATS=1` 完全停用用户计数；自己从源码构建的版本不上报。完整清单见官方隐私页。
+- **备份与同步**：默认备份不含 API Key；要带登录态用 `--sign-ins`，且用口令加密。同步到云存储同样走口令加密，别把明文备份扔进公共仓库。
+- **局域网共享**：默认只监听 `127.0.0.1`。打开「设置 › 网络与共享 › 局域网共享」后才会监听局域网地址，并需要对方携带网关 Key。**不要把端口暴露到公网**，跨机器用 VPN（Tailscale / WireGuard）更稳妥。可以给每台机器单独发 Key，并用 `magpie gateway-key limit` 限定每日/每周/每月 token 或费用、允许使用的模型；临时任务用短期 Key：
+
+  ```bash
+  magpie gateway-key add "Laptop"                                       # 为另一台机器建 Key
+  magpie gateway-key issue --ttl 1h --name sandbox-1 --tokens 200000    # 1 小时后自动失效的临时 Key
+  magpie gateway-key models <id> none                                   # 只允许 MCP，不允许调用模型
+  ```
+
+- **订阅合规**：Antigravity 的「在 Magpie 里直接登录」已经下线，原因是 Google 会封禁这样使用的账号；仍装着旧插件的会看到风险提示。用 Claude 订阅发请求则依赖本机安装的 Claude Code，别把它卸了。如果你处在对账号使用条款敏感的团队或商业环境，优先用官方按量 API Key，别拿重要订阅账号去试探边界。
+
+## 9. 适用边界与替代方案
+
+同类工具里最常被拿来比较的是 **CC Switch** 和 **Claude Code Router（CCR）**。官方对比页的信息取自各自 README（标注为 2026 年 11 月），下面只做定性概括，最新情况以各自页面为准：
+
+| 维度 | Magpie | CC Switch | CCR |
+| --- | --- | --- | --- |
+| 定位 | 菜单栏/托盘应用 + 主窗口 + TUI + CLI，所有 Agent 走本地转换网关 | Tauri 桌面应用，主要手动为各工具切换供应商，路由为可选模式 | 可编程本地网关，规则驱动路由 |
+| 网关地址 | `127.0.0.1:3425` | 路由模式默认 `15721` | `127.0.0.1:3456` |
+| 协议转换 | OpenAI Chat、Responses、Anthropic Messages、Gemini 双向互转 | 路由模式下支持部分工具 | 各家供应商接在同一端点 |
+| 订阅登录 | Claude、ChatGPT、Copilot、Gemini（Code Assist）等，其余订阅走插件 | 账号（Beta）：Copilot、ChatGPT、xAI、Kimi Code | 未说明；支持时导入本地登录 |
+| 路由与故障转移 | 多账号/多 Key、按意图/顺序/轮询/额度等策略、限流暂停并转移、路由组规则 | 每工具一个故障转移队列（路由模式） | 按请求头和请求体条件、改写、重试、凭据池、有序备用 |
+| 适合 | 同时用多个 Agent、每个 Agent 想用不同模型，且希望订阅和 Key 能自动切换 | 主要手动切供应商，同时想集中管理各工具的 MCP、Skills、提示词 | 需要可编程规则、请求改写、逐请求日志和费用 |
+
+什么时候**不需要** Magpie：
+
+- 只用一个 Agent、一个供应商、一个 Key：直接在 Agent 里填好就行，多一层网关就多一个要维护的进程。
+- 公司或团队明确禁止把订阅额度用于第三方客户端：改用官方按量 Key，或者干脆不引入网关。
+- 你的核心诉求是可编程的请求改写与细粒度审计：CCR 的规则更灵活。
+- 你的核心诉求是统一管理各工具的 MCP、Skills、提示词：CC Switch 更对口。
+
+反过来，如果你经常遇到这些场景：Claude Code 想用 ChatGPT 订阅的模型、Codex 想用 Claude 订阅跑的 Opus、某家 API 限流时能自动切备用、订阅快到期时自动用完——Magpie 的「一个网关 + 一张模型表 + 路由组」就是为这些场景准备的。
+
+## 10. 一页命令速查
+
+```text
+# 基础
+magpie ls                                  每个已发现 Agent 的当前模型与配置路径
+magpie models                              所有可选模型（provider/model）
+magpie presets                             内置供应商预设
+magpie provider add deepseek sk-…          用预设加一个供应商
+magpie providers                           现有供应商：地址、Key、模型、被谁使用
+magpie accounts                            每个订阅账号的额度与重置时间
+magpie accounts add codex                  再登录一个 ChatGPT 账号
+
+# 给 Agent 选模型
+magpie claude deepseek/deepseek-v4-pro     给 Claude Code 换主模型
+magpie claude haiku deepseek/deepseek-v4-flash  单独指定 haiku 档
+magpie codex deepseek/deepseek-v4-pro      给 Codex 换主模型
+magpie codex effort high                   设置 Codex 推理强度
+magpie <agent> fast <provider/model> on    开启快速模式（on | off | ultra）
+magpie <agent> default                     撤销接入并恢复 Agent 原配置
+claude-magpie                              仅本次会话通过 Magpie 运行 Claude Code
+
+# 方案与路由
+magpie save work / magpie use work         保存 / 应用方案
+magpie groups                              列出路由组
+magpie group add "名称" models=a,b routing=order stays=session
+magpie group rule add <组> use=<模型> compact   （tokens= / intent= / folders= / pause= / when=）
+magpie claude group/<id>                   让 Agent 使用一个路由组
+
+# 观测与运维
+magpie usage 7d                            按 Agent / 模型 / 账号的用量与费用
+magpie usage --csv today                   每条请求的 CSV 明细
+magpie quota                               订阅、套餐、Key 余额
+magpie sessions                            最近会话及花费
+magpie route <route id>                    某次请求为什么走了那条路
+magpie doctor                              只读体检
+magpie status                              网关进程状态
+magpie log -f                              跟踪 app.log
+magpie daemon install                      安装后台服务（daemon status / uninstall）
+magpie tray / magpie web / magpie tui      托盘 / 浏览器界面 / 终端界面
+magpie backup / magpie restore             口令加密的备份与恢复
+magpie update                              更新到最新版本
+magpie uninstall --yes                     断开所有 Agent 并卸载
+```
+
+<Callout title="说明">
+本文依据 Magpie 官方文档（[usemagpie.ai/docs/zh](https://usemagpie.ai/docs/zh)）并结合本地安装的 Magpie（macOS 版 0.1.8073）的 CLI 输出整理，属于第三方使用笔记，非官方推广。Magpie 内置的模型 ID（如 `deepseek/deepseek-v4-pro`、`claude/claude-opus-5-5`）、供应商预设、支持列表和计费细节会随版本与各家 API 变化，实际名称与行为请以 `magpie models` 与官方文档为准；隐私与遥测的完整清单请以官方隐私页的实时说明为准。下文命令块为便于阅读做了合并或省略，实际执行时按需拆分、替换占位符。
+</Callout>
+
+### 参考阅读
+
+#### 官方文档与仓库
+
+- **快速上手**：[Magpie 快速上手](https://usemagpie.ai/docs/zh) — 对应第 1–2 节的概念、安装与三步流程，以及路由组、用量、CLI 命令和 FAQ 的完整说明。
+- **Claude Code 接入**：[Claude Code 用任意模型](https://usemagpie.ai/docs/zh/claude-code-models) — 第 3–4 节里 `~/.claude/settings.json` 写入字段、四档模型映射与 auto mode / Code Mode 边界的来源。
+- **Codex 接入**：[Codex 接入 DeepSeek、Kimi、GLM、Claude 等第三方模型](https://usemagpie.ai/docs/zh/codex-models) — 第 3 节 Codex 的 `config.toml` 字段、推理强度与原生 Responses 供应商的说明。
+- **订阅登录**：[订阅用于任意 Agent](https://usemagpie.ai/docs/zh/subscriptions) — 第 2、5 节各订阅的模型前缀、登录方式、限制与多账号路由。
+- **故障排查**：[常见错误排查](https://usemagpie.ai/docs/zh/troubleshooting) — 第 7 节 401/403/429/502/504/404、端口占用与代理放行规则的出处。
+- **远程与共享**：[远程 magpie](https://usemagpie.ai/docs/zh/remote) — 第 8 节局域网共享、网关 Key、短期 Key 与权限限制的细节。
+- **隐私**：[隐私说明](https://usemagpie.ai/docs/zh/privacy) — 第 8 节日用上报内容与关闭开关的完整清单。
+- **替代方案对比**：[与 CC Switch、CCR 对比](https://usemagpie.ai/docs/zh/alternatives) — 第 9 节对比表的来源。
+- **源码与发布**：[yetone/magpie](https://github.com/yetone/magpie)（MIT 开源）· [yetone/magpie-releases](https://github.com/yetone/magpie-releases)（安装包与构建来源证明）。
+
+### 继续读
+
+- [由浅入深理解 WorkBuddy：从聊天框到工作系统](/blogs/understanding-workbuddy)
+- [以 WorkBuddy 为核心，打造你自己专属的智能平台](/blogs/build-personal-ai-platform-with-workbuddy)
+- [如何管理好你的订阅和预算](/blogs/manage-subscriptions-and-budget)
+- [新手如何挑选第一个 AI Agent 产品？](/blogs/beginner-guide-choosing-first-ai-agent)
+- [上下文才是真正的提示词](/blogs/context-is-the-real-prompt)
+- [Skills 方法论文档](/docs/methods/skills)
