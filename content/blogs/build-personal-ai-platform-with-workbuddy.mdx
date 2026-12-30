@@ -1,0 +1,453 @@
+---
+title: 以 WorkBuddy 为核心，打造你自己专属的智能平台
+description: 把 WorkBuddy 只当成桌面聊天窗口，永远停在「问一句答一句」的浅水区；从零手写整套 Agent 运行时，又容易陷入无穷无尽的运维泥潭。本文提出「WorkBuddy 为调度内核 + 本地开放资产库为主权底座」的六层个人智能平台架构，完整拆解目录蓝图、Skills/MCP/专家与多端入口装配、四条高价值业务线、可运行自检脚本与安全成本防线，并给出 30 天低摩擦落地路线。
+date: 2026-12-30
+author: Neonity
+tags: [WorkBuddy, AI Agent, 个人智能平台, 方法论, 工程实践]
+---
+
+折腾 AI 到一定阶段，大多数人都会卡进两个死胡同。一边是**工具碎片化**：浏览器常驻四五个标签页，提示词散落在收藏夹和备忘录里，手机端和电脑端的上下文彻底断联，每换一个任务就把背景重讲一遍，用得越多反而越乱。另一边是**重复造轮子**：兴冲冲租一台云主机从零搭 Agent 运行时，自己维护会话状态、微信机器人回调、浏览器自动化和进程保活，结果三周过去，每天都在修运维而不是推进手头正事。
+
+破局的思路其实很朴素，不需要二选一。**把执行、路由与多端触达的脏活交给 WorkBuddy 内核，把上下文、知识、Skill、台账与确定性脚本的主权牢牢留在本地开放仓库。** 你不必重写一台发动机，也不用把全部家当锁死在某个封闭云端里——用一套 Hub-and-Spoke（中枢-辐射）的混合架构，WorkBuddy 当你的运行时中枢，Git 管理的本地目录当你的长期资产底座。
+
+前面我们已经写过[由浅入深理解 WorkBuddy](/blogs/understanding-workbuddy)和[从 0 搭建个人专属 Agent](/blogs/build-personal-agent-from-scratch)，这篇文章不再重复入门概念或手写模型循环，而是聚焦**平台级系统设计与日常运维**：怎么把一个工具真正搭成能长期运转、可审计、可迁移的个人智能平台。
+
+> **一句话总纲**：以 WorkBuddy 为核心打造个人智能平台，本质上是用「WorkBuddy 承担执行、路由与多端触达的运行时内核，本地开放仓库承载上下文、Skill、记忆与确定性脚本的主权资产」，把零散对话升级为可调度、可审计、可迁移的个人数字操作系统。
+
+---
+
+## 目录
+
+1. [先立定架构观：三种路线取舍与六层平台拓扑](#1-先立定架构观三种路线取舍与六层平台拓扑)
+2. [主权底座设计：一个可直接落盘的个人平台目录蓝图](#2-主权底座设计一个可直接落盘的个人平台目录蓝图)
+3. [核心能力装配：把 Skills、MCP、专家团与多端入口拧成一股绳](#3-核心能力装配把-skillsmcp专家团与多端入口拧成一股绳)
+4. [四条高价值业务线与一条端到端闭环实演](#4-四条高价值业务线与一条端到端闭环实演)
+5. [工程化防线：给个人平台写一个零依赖「自检与审计脚本」](#5-工程化防线给个人平台写一个零依赖自检与审计脚本)
+6. [五类真实退化模式与安全、成本防线](#6-五类真实退化模式与安全成本防线)
+7. [30 天低摩擦落地路线：从骨架到稳定运转](#7-30-天低摩擦落地路线从骨架到稳定运转)
+8. [复盘与边界判断](#8-复盘与边界判断)
+
+---
+
+## 1. 先立定架构观：三种路线取舍与六层平台拓扑
+
+搭平台之前，先把三种常见路线摆在同一张表里做取舍。选错了底座，后面补再多插件也很难救回来。
+
+| 维度 | 多工具碎片拼凑 | 纯自研自托管（开源框架从零搭） | 以 WorkBuddy 为核的混合平台（本文方案） |
+| --- | --- | --- | --- |
+| 启动摩擦 | 低，打开网页就能聊 | 极高，环境、协议、保活都要自己扛 | 低，桌面端开箱即用，按需叠加目录与脚本 |
+| 资产主权 | 极低，分散在各家历史记录里 | 高，数据与代码全在自己手里 | 高，上下文、Skill、笔记与脚本全落本地 Git |
+| 多端触达 | 割裂，手机与电脑各聊各的 | 需自建 Webhook、鉴权与隧道 | 复用官方远程入口，打通微信/企微/飞书/钉钉/小程序 |
+| 研发与办公闭环 | 办公文档与代码环境脱节 | 偏极客与后端，重文件交付需另接工具 | 桌面端管办公重交付，WorkBuddy Code 共享积分管代码 |
+| 运维负担 | 看似无运维，实则每天做人肉搬运 | 重，依赖升级、权限与账单熔断全自理 | 轻，仅需定期修剪本地规则并跑自检脚本 |
+| 跨代迁移性 | 差，换工具等于清零 | 高，但迁移动作本身也复杂 | 高，Markdown / Agent Skills / MCP 都是开放格式 |
+
+Anthropic 在 *Building Effective Agents* 中反复强调一条务实经验：**先从最简单、可组合的流程起步，不要在需求没稳定前堆叠复杂框架。** 以 WorkBuddy 为中枢正符合这个判断——它已经把桌面沙箱、工具调用、多模型切换、定时调度和 IM 远程连接做成了现成基础设施，我们只需要把精力投在**资产组织、能力沉淀和确定性护栏**这三件真正产生复利的事上。
+
+整个平台的六层拓扑如下：
+
+```text
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ L6 多端触达层                                                       │
+  │ WorkBuddy 桌面主控台 · WorkBuddy Code（IDE / CLI，同账号积分共享）   │
+  │ 微信 / 企微 / 飞书 / 钉钉 / 小程序远程遥控 · 定时任务调度器           │
+  └─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ L5 业务线与专家团层                                                 │
+  │ 情报知识中枢 · 内容交付工厂 · 研发与工具工坊 · 个人运维与成本治理     │
+  └─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ L4 WorkBuddy 调度与执行内核                                         │
+  │ 任务规划 · 多模型路由 · 上下文装配 · 多 Agent 隔离 · 桌面 Claw/沙箱  │
+  └─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ L3 开放能力总线层                                                   │
+  │ Agent Skills 规范技能库 · MCP 标准化连接器 · 本地确定性校验脚本      │
+  └─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ L2 主权数据与知识底座（本地 Git 工作区）                             │
+  │ CONTEXT.md · platform.manifest.json · memory/ · knowledge/ · outputs/│
+  └─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+  ┌─────────────────────────────────────────────────────────────────────┐
+  │ L1 安全、可观测与成本防线                                           │
+  │ 目录最小授权 · 读写分离 · runs/ 审计日志 · 额度分层与硬熔断          │
+  └─────────────────────────────────────────────────────────────────────┘
+```
+
+这套结构落地时，守住三条不能退让的架构原则：
+
+1. **执行归平台，资产归自己**。模型推理、沙箱执行、IM 隧道这类重基础设施交给 WorkBuddy 升级迭代；你的经验、规则、模板、数据与校验脚本全部以纯文本存在本地 Git 仓库里，哪怕三年后换了主力客户端，整座底座依然带得走。
+2. **入口可多端，真相只一份**。你可以在桌面端、IDE、手机微信或定时任务里触发工作，但所有任务读写的背景规则、知识材料和产物落盘目录都指向同一个 `my-ai-platform/`，绝不在不同客户端里各存一套互相冲突的设定。
+3. **判断归模型，确定归代码**。意图理解、跨材料归纳和风格权衡交给大模型；字段校验、密钥扫描、篇幅预算、格式检查与日志落盘一律交给本地脚本执行。
+
+---
+
+## 2. 主权底座设计：一个可直接落盘的个人平台目录蓝图
+
+「打造专属平台」最容易失败在第一步——停留在脑海里的架构图，没有落成一个干净的本地工作区。我建议直接新建一个由 Git 托管的目录 `my-ai-platform/`，把授权范围精准收口在这个目录下，不要一上来就让任何 Agent 碰整块硬盘。
+
+<Files>
+  <Folder name="my-ai-platform" defaultOpen>
+    <File name="CONTEXT.md" />
+    <File name="platform.manifest.json" />
+    <Folder name="memory" defaultOpen>
+      <File name="profile.md" />
+      <File name="decisions.md" />
+      <File name="glossary.md" />
+    </Folder>
+    <Folder name="skills" defaultOpen>
+      <Folder name="daily-intel">
+        <File name="SKILL.md" />
+      </Folder>
+      <Folder name="deep-brief">
+        <File name="SKILL.md" />
+      </Folder>
+      <Folder name="ops-audit">
+        <File name="SKILL.md" />
+      </Folder>
+    </Folder>
+    <Folder name="knowledge" defaultOpen>
+      <Folder name="inbox" />
+      <Folder name="notes" />
+      <Folder name="sources" />
+    </Folder>
+    <Folder name="projects" />
+    <Folder name="automations">
+      <File name="schedules.md" />
+      <Folder name="playbooks" />
+    </Folder>
+    <Folder name="scripts" defaultOpen>
+      <File name="platform-doctor.mjs" />
+      <File name="log-run.mjs" />
+    </Folder>
+    <Folder name="runs">
+      <File name="doctor-history.jsonl" />
+    </Folder>
+    <Folder name="outputs">
+      <Folder name="reports" />
+      <Folder name="drafts" />
+      <Folder name="deliverables" />
+    </Folder>
+  </Folder>
+</Files>
+
+这个目录里最关键的设计是**隔离写入区**与**分层读取**：
+
+- `knowledge/sources/` 放原始资料（PDF、纪要、网页快照），默认只读，不让 Agent 顺手改写一手证据；
+- `knowledge/inbox/` 和 `outputs/drafts/` 是机器草稿缓冲区，远程指令与定时任务只准写进这里；
+- `knowledge/notes/` 和 `outputs/deliverables/` 只存放经过人工复核确认后的正式资产，防止未经审核的幻觉污染长期知识库；
+- `memory/` 按稳定度拆成三份短文件：`profile.md`（长期偏好与表达习惯）、`decisions.md`（关键取舍与历史结论）、`glossary.md`（术语口径），避免把临时状态混进记忆，更细的取舍可以参考[记忆与知识管理](/docs/methods/memory)。
+
+为了让每次新会话既「立刻懂你」又不会一开局就吞掉半个上下文窗口，根目录的 `CONTEXT.md` 必须像索引地图一样短而准（实践细节见[上下文工程](/docs/methods/context)）。下面是一份可以直接抄走改用的骨架：
+
+```markdown
+# my-ai-platform 工作区契约（建议控制在 8 KB 以内）
+
+## 角色与语言
+- 这是我的个人智能平台主权仓库，所有输出默认使用简体中文，结论先行、标注来源。
+
+## 目录读写边界（硬规则）
+- 只读：`knowledge/sources/`、`memory/decisions.md`（未经确认禁止覆盖）。
+- 缓冲区：`knowledge/inbox/`、`outputs/drafts/`（远程与定时任务唯一允许写入的目录）。
+- 正式区：`knowledge/notes/`、`outputs/deliverables/`（须先给出 diff 或大纲并经我确认）。
+- 禁止：读取或输出任何 `.env`、密钥、Token；未经确认执行删除、批量移动或对外发送。
+
+## 按需加载路由（不要启动时全量读取）
+- 行业情报汇总 → 读取 `skills/daily-intel/SKILL.md`
+- 跨资料深度简报 → 读取 `skills/deep-brief/SKILL.md`
+- 订阅、目录与安全体检 → 读取 `skills/ops-audit/SKILL.md`
+- 术语冲突或背景疑问 → 仅检索 `memory/glossary.md` 与 `memory/profile.md`
+
+## 兜底与校验
+- 没有新信息就写「无更新」，禁止靠推测凑篇幅。
+- 新增或修改 Skill / MCP 配置后，先运行 `node scripts/platform-doctor.mjs`。
+```
+
+光有给人与模型看的 Markdown 还不够，我们再加一份机器可读的清册 `platform.manifest.json`，把已挂载的 MCP 权限等级、模型路由档位和上下文预算显式声明出来，供后面的自检脚本直接审查：
+
+```json
+{
+  "version": 1,
+  "contextBudgetBytes": 8192,
+  "skillWarnLines": 220,
+  "allowedWriteDirs": ["knowledge/inbox", "outputs/drafts", "runs"],
+  "mcps": [
+    { "name": "notes-reader", "access": "read", "scope": "knowledge/sources", "approvalRequired": false },
+    { "name": "issue-tracker", "access": "write", "scope": "team-backlog-drafts", "approvalRequired": true }
+  ],
+  "modelTiers": {
+    "triage": "轻量或限免档（先初筛、留意每日免费额度上限）",
+    "daily": "均衡主力档（常规整理、结构化写作与工具调用）",
+    "deep": "强推理档（跨文件重构、复杂方案权衡与复核挑错）"
+  }
+}
+```
+
+这份清单的意义在于：**把「我大概装了哪些插件、哪几个能写数据」这种脑内印象，变成了一份能被版本控制和脚本校验的平台配置单。**
+
+---
+
+## 3. 核心能力装配：把 Skills、MCP、专家团与多端入口拧成一股绳
+
+底座落盘后，接下来是往 WorkBuddy 的扩展槽里装零件。很多人的做法是看到什么热门插件就装什么，结果一个月后工具列表挤满三页、上下文越来越脏、执行反而变慢。更稳的方式是按**职责正交**把四个核心层装配起来。
+
+<Tabs items={['Skills 能力层', 'MCP 连接总线', '专家与多 Agent', '多端与双端协同']}>
+  <Tab value="Skills 能力层">
+    遵循开放的 **Agent Skills** 规范组织 `skills/<name>/`：每个技能目录以 `SKILL.md` 为入口，用简洁的 frontmatter（`name`、`description`）承担发现职责，把细则放进 `references/`，把确定性计算和校验放进 `scripts/`。这种渐进式披露让你可以维护二三十个垂直流程，而启动时模型只看到简短清单，命中任务才按需读取全文。
+
+    平台级 Skill 编写有三条铁律：触发条件写具体场景而不是「需要时调用」；流程里必须写清「无更新/读失败时停下报错」；凡是跑过三次以上、靠肉眼容易漏掉的检查项，顺手抽进 `scripts/`。完整结构可直接复用本站的 [Skills 沉淀](/docs/methods/skills) 与 [Skill 模板](/docs/templates/skill-template)。
+  </Tab>
+  <Tab value="MCP 连接总线">
+    MCP 的角色是标准化动作语义层——让外部文档、表格、代码仓或内部接口用统一的协议接进工作台，省掉人工复制粘贴。但它不是装得越多越强：**每多挂一个 MCP，就会往上下文里多塞一批工具定义，既吃 Token 又拉高误调概率。**
+
+    按风险等级分三档管控：第一档是**只读检索**（文档库、表格只读视图、日历读取），验证清晰即可常驻；第二档是**受控草稿写入**（写草稿箱、建待审任务），必须限定范围并保留人工发布口；第三档是**高危对外动作**（发群消息、删数据、合并生产分支、触发支付），默认不常驻，确需使用时逐次人工确认。选型与排查顺序见 [MCP 工具连接](/docs/methods/mcp)。
+  </Tab>
+  <Tab value="专家与多 Agent">
+    当平台业务变多，别把所有活都塞进同一个长对话里。WorkBuddy 里的「专家」与子代理机制可以分成两种用法：**单兵专家**用来固定某类垂直角色的视角和检查表（例如文档审校、合同初筛、方案评审）；**多 Agent / 专家团**则适合并行查多组资料，或者拆成「执行者 + 挑错者」两个独立视角。
+
+    真正值钱的不是「同时开十个 Agent 显得很高级」，而是**上下文隔离**——重检索、读大日志、翻几十个网页的脏活放在子代理里消化，主对话只接收带来源路径的结构化结论，避免噪声淹没全局判断。拆分边界与冲突裁决规则见 [多 Agent 协作](/docs/methods/agents)。
+  </Tab>
+  <Tab value="多端与双端协同">
+    不要把所有终端都当成主控台。最顺手的分工是三层协同：**WorkBuddy 桌面端**负责重文件交付（文档/表格/PPT/跨资料综合）、浏览器与本地 Claw 任务编排以及定时任务配置；**WorkBuddy Code**（IDE / 插件 / CLI，与 WorkBuddy 同一账号共享套餐积分，无需分别订阅）负责写脚本、改站点、跑测试和修平台自身工具链；**微信、企业微信、飞书、钉钉与小程序**则作为外出时的轻量遥控器和结果接收端。
+
+    使用 IM 远程控制桌面执行端时有两个现实前提：第一，执行主机必须保持开机、联网并开启锁屏保活/关闭自动休眠，否则手机派出去的活会卡在离线状态；第二，远程链路只放开只读查询与写入 `inbox/`、`drafts/` 的权限，删除、覆盖和对外发送一律留回桌面端当面确认。具体产品入口与支持渠道会随版本迭代，请以客户端实时展示为准。
+  </Tab>
+</Tabs>
+
+除了连接能力，平台运转起来后第二个必须提前设计的旋钮是**模型与额度路由**。同一个任务流里，让贵模型去做文件去重和格式初筛纯属浪费；反过来，拿轻量模型去啃跨十几个文件的架构审查，返工消耗反而更高。我按四档分工管理（套餐规则与具体模型倍率请以官网实时说明为准）：
+
+| 路由档位 | 适用任务 | 推荐策略 | 风险与成本提醒 |
+| --- | --- | --- | --- |
+| **轻量 / 初筛档** | 文本分类、摘录打标、常规格式整理、高频试错 | 优先使用带限时免费标记或低倍率模型 | 限免通常有每日配额上限，超出后会回落扣积分；核心定时任务不要按永久免费做预算 |
+| **均衡主力档** | 日常简报成稿、跨文档归纳、普通工具调用 | 作为大多数 Skill 的默认执行档 | 关注长上下文重复计费，先让子代理或脚本裁切材料再喂给模型 |
+| **强推理档** | 复杂方案取舍、跨模块代码重构、关键终审挑错 | 只在关键决策和卡壳排查时手动切入 | 严格限制单轮上下文体积，避免把整份原始日志丢进强推理窗口 |
+| **零模型确定档** | 去重、算术汇总、密钥扫描、链接与格式校验 | 直接走本地 `scripts/` 脚本，不消耗任何模型积分 | 写一次长期复用，准确率稳定且几乎零延迟 |
+
+想把套餐积分、模型限免配额和独立计费口径彻底理清，可以对照阅读[WorkBuddy 与 CodeBuddy 的额度共不共用](/blogs/workbuddy-codebuddy-credits)以及[如何管理好你的订阅和预算](/blogs/manage-subscriptions-and-budget)。
+
+---
+
+## 4. 四条高价值业务线与一条端到端闭环实演
+
+搭平台最忌讳为了搭而搭。按投入产出比排序，个人智能平台最先跑出复利的是这四条业务线：
+
+| 业务线 | 核心输入 | 关键组件组合 | 默认落盘位置 | 人工守住的关口 |
+| --- | --- | --- | --- | --- |
+| **情报与知识中枢** | 行业信息源、网页快照、会议纪要 | 定时任务 + `daily-intel` Skill + 只读检索 | `knowledge/inbox/` | 每周抽查并决定哪些条目录入 `notes/` |
+| **内容与交付工厂** | 一手实录、参考资料、旧稿风格 | `deep-brief` / 写作 Skill + 确定性验收脚本 | `outputs/drafts/` | 选题判断、事实核验与最终发布 |
+| **研发与工具工坊** | 需求草稿、报错日志、平台痛点 | WorkBuddy 拆需求 → WorkBuddy Code 写码测试 | `projects/` 与 `scripts/` | Diff 审阅、测试通过与安全授权 |
+| **个人运维与成本台** | 账单导出、目录状态、工具配置 | `ops-audit` Skill + `platform-doctor.mjs` | `runs/` 与 `outputs/reports/` | 退订决策、预算调整与异常排查 |
+
+其中内容工厂和成本台在本站已经有完整专题拆解，分别是[如何一天更新 N 篇高质量的技术博客](/blogs/how-to-publish-n-high-quality-tech-blogs-a-day)和[如何管理好你的订阅和预算](/blogs/manage-subscriptions-and-budget)，这里不再展开重复细节。
+
+把四条线串起来看，真实世界里的一条**跨端端到端闭环**是怎么跑的？假设你在通勤或出差路上，需要基于电脑 `knowledge/sources/` 里的三份资料和上周纪要，整理一份一页对比摘要放进草稿区，回到工位就能直接审改：
+
+<Steps>
+  <Step>
+    **远程轻入口派活**：在手机微信或企业微信里向已绑定的 WorkBuddy 发出一条结构化短指令——写清输入位置（`knowledge/sources/` 与上周纪要文件名）、目标动作（输出一页对比摘要）、约束（缺失字段标「待核实」，不猜测）和落盘位置（`outputs/drafts/`）。
+  </Step>
+  <Step>
+    **核对底座契约与技能路由**：桌面端处于在线保活状态，接收指令后读取 `my-ai-platform/CONTEXT.md`，确认只读与缓冲区边界，匹配并按需加载 `skills/deep-brief/SKILL.md`，不提前把其他无关 Skill 塞进上下文。
+  </Step>
+  <Step>
+    **并行提取与交叉核对**：按资料份数拆给子代理各自只读提取核心条款、日期与原文依据，遇到相互冲突的表述单独记录下来；主会话汇总成统一字段对照表，并保留每条判断对应的源文件名。
+  </Step>
+  <Step>
+    **隔离落盘与记录审计日志**：将生成的草稿写入 `outputs/drafts/`，同时不触碰 `knowledge/notes/` 或 `deliverables/` 正式区；随后运行 `scripts/log-run.mjs`（或记录结构化运行条目），写清执行时间、读取来源、产物路径和待人工确认项。
+  </Step>
+  <Step>
+    **结果回传与人工终审**：WorkBuddy 通过原 IM 渠道或小程序把精炼摘要、草稿路径以及标红的「信息冲突清单」推送到你手机上。你回到电脑前打开草稿，只花几分钟核对冲突项和关键数字，确认无误后再移入 `outputs/deliverables/` 对外发出。
+  </Step>
+</Steps>
+
+注意这条链路为什么稳：**手机只负责派活和看汇总，重材料不出本地工作区，写入被关进 `drafts/` 沙箱，冲突项不会静默被模型圆过去。** 这才是「专属平台」和「在手机上和 AI 闲聊」的本质差别。
+
+---
+
+## 5. 工程化防线：给个人平台写一个零依赖「自检与审计脚本」
+
+平台运行两周后，最先坏掉的往往不是模型，而是你自己的配置卫生：`CONTEXT.md` 不知不觉越写越长、某个新加的 `SKILL.md` 忘了写 frontmatter、某次调试时临时打开的写入型连接器忘了标记审批要求，甚至顺手把一条测试密钥粘进了配置里。
+
+把这些靠记忆很难坚持的纪律，写成一段零依赖的 Node.js 脚本 `scripts/platform-doctor.mjs`。它既不需要装任何 npm 包，也可以同时服务两方——你每周跑一次，或者要求 WorkBuddy 在每次改动 Skill/MCP 和上线定时任务之前先跑一遍：
+
+```javascript
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+
+const root = process.cwd();
+const errors = [];
+const warnings = [];
+const readJson = (p) => JSON.parse(fs.readFileSync(p, 'utf8'));
+
+// 1. 校验核心契约与全局上下文预算
+const contextPath = path.join(root, 'CONTEXT.md');
+const manifestPath = path.join(root, 'platform.manifest.json');
+if (!fs.existsSync(contextPath)) errors.push('缺少根目录 CONTEXT.md');
+if (!fs.existsSync(manifestPath)) errors.push('缺少 platform.manifest.json');
+
+const manifest = fs.existsSync(manifestPath) ? readJson(manifestPath) : {};
+const contextBudget = Number(manifest.contextBudgetBytes || 8192);
+const skillWarnLines = Number(manifest.skillWarnLines || 220);
+
+if (fs.existsSync(contextPath)) {
+  const bytes = fs.statSync(contextPath).size;
+  if (bytes > contextBudget) {
+    errors.push(`CONTEXT.md 超出预算：${bytes} > ${contextBudget} 字节，请将细则下沉到 skills/`);
+  }
+}
+
+// 2. 扫描 Skills 目录结构与 frontmatter
+const skillFiles = [];
+const skillsDir = path.join(root, 'skills');
+if (fs.existsSync(skillsDir)) {
+  for (const entry of fs.readdirSync(skillsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const file = path.join(skillsDir, entry.name, 'SKILL.md');
+    if (!fs.existsSync(file)) {
+      warnings.push(`skills/${entry.name}/ 缺少 SKILL.md`);
+      continue;
+    }
+    skillFiles.push(file);
+    const content = fs.readFileSync(file, 'utf8');
+    const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!fm || !/^name:\s*\S+/m.test(fm[1]) || !/^description:\s*\S+/m.test(fm[1])) {
+      errors.push(`skills/${entry.name}/SKILL.md 缺少合法 name 或 description frontmatter`);
+    }
+    const lineCount = content.split(/\r?\n/).length;
+    if (lineCount > skillWarnLines) {
+      warnings.push(`skills/${entry.name}/SKILL.md 共 ${lineCount} 行，建议拆入 references/`);
+    }
+  }
+}
+
+// 3. 审计 MCP 写入边界与明文密钥风险
+for (const mcp of manifest.mcps || []) {
+  if (mcp.access === 'write' && (mcp.approvalRequired !== true || !String(mcp.scope || '').trim())) {
+    errors.push(`写入型 MCP "${mcp.name}" 必须显式设置 approvalRequired: true 与非空 scope`);
+  }
+}
+
+const secretPatterns = [/\bsk-[A-Za-z0-9_-]{16,}/, /\bghp_[A-Za-z0-9]{20,}/, /\bxoxb-[A-Za-z0-9-]{16,}/];
+for (const target of [contextPath, manifestPath, ...skillFiles].filter((p) => fs.existsSync(p))) {
+  const text = fs.readFileSync(target, 'utf8');
+  if (secretPatterns.some((re) => re.test(text))) {
+    errors.push(`检测到疑似明文密钥前缀：${path.relative(root, target)}，请立刻移除并轮换`);
+  }
+}
+
+// 4. 追加写入审计记录并输出结论
+const runsDir = path.join(root, 'runs');
+fs.mkdirSync(runsDir, { recursive: true });
+const report = { at: new Date().toISOString(), ok: errors.length === 0, skills: skillFiles.length, errors, warnings };
+fs.appendFileSync(path.join(runsDir, 'doctor-history.jsonl'), `${JSON.stringify(report)}\n`);
+
+for (const w of warnings) console.warn(`[WARN] ${w}`);
+for (const e of errors) console.error(`[ERROR] ${e}`);
+console.log(report.ok ? `✓ 平台体检通过（Skill 数：${report.skills}，警告：${warnings.length}）` : `✗ 体检未通过（${errors.length} 项错误）`);
+process.exit(report.ok ? 0 : 1);
+```
+
+这段脚本干了四件小而扎实的事：
+
+- **锁住上下文预算**：一旦 `CONTEXT.md` 超过 `8192` 字节就直接报错退出，逼着你把偶发细则下沉到 `skills/` 与 `references/`，而不是任由全局规则长成几万字的流水账；
+- **规范 Skill 元数据**：确保每个技能都有可被发现的 `name` 和 `description`，并在单文件超过 `220` 行时发出拆分提醒；
+- **守住 MCP 与密钥红线**：凡是 `access: "write"` 的连接器必须声明人工审批和具体作用域，同时粗筛常见明文密钥前缀（这只是兜底闸门，不能替代系统钥匙串和 Git pre-commit 检查）；
+- **留存历史审计轨**：每次检查都向 `runs/doctor-history.jsonl` 追加一行记录，方便复盘平台健康度变化。
+
+---
+
+## 6. 五类真实退化模式与安全、成本防线
+
+个人智能平台搭建第一周通常很光鲜，真正的分水岭在运行两到三个月之后。下面五种退化模式最常出现，提前把防线钉进去比出事后再救火便宜得多：
+
+| 退化模式 | 典型症状 | 根因 | 对应硬防线 |
+| --- | --- | --- | --- |
+| **1. 上下文膨胀与误触发** | 回答变慢、老规则被忽视、无关 Skill 被乱唤醒 | 把临时纠偏全塞进 `CONTEXT.md`，Skill 描述写得太宽泛 | 设 `8 KB` 硬预算；每月剪枝过期规则；重检索下沉给子代理隔离 |
+| **2. 越权、泄露与无审写入** | 误改正式笔记、配置里夹带 Token、批量操作覆盖旧版 | 授权目录过大、读写未分离、跳过 Plan 直接执行 | 只授权工作区目录；密钥绝不入库；破坏性操作先出计划并人工确认 |
+| **3. 远程断连与多端写冲突** | 手机派活石沉大海、桌面和定时任务同时改了同一份文件 | 主机休眠掉线、多个入口直写同一正式路径 | 开启防休眠或迁至常开备机；远程与定时只写 `inbox/` 与 `drafts/`；Git 兜底恢复 |
+| **4. 定时幻觉污染知识库** | 早晨收到措辞流畅但来源失效、甚至无中生有的简报 | 坏流程急着上定时器、空结果硬凑篇幅、失败静默 | 落实[四道保险](/blogs/automation-without-surprises)：无更新不硬凑、溯源链接、失败响亮、先手动两轮再定时 |
+| **5. 工具锁定与补贴依赖** | 某款限时免费活动结束或产品改版后，整条流水线停摆 | 资产锁死在专有格式里、按 `0.00x` 补贴价估算长期成本 | 坚持开放格式与规范协议；核心流程按正常计费态核算预算，把限免只当加分项 |
+
+安全方面还有一个特别容易被忽略的细节：**任何接入网页抓取、外部邮件或第三方 Skill 的链路，都要假设外部文本可能藏着提示词注入。** 遇到从外部读取的内容，尽量只给提取和摘要权限，不要和本地删除文件、执行任意 Shell 命令或对外发送消息的工具绑在同一条无确认流水线上。
+
+---
+
+## 7. 30 天低摩擦落地路线：从骨架到稳定运转
+
+千万不要在周末一口气把六个目录、十个 Skill、五个 MCP 和三条定时任务全搭起来。复杂度一旦超过你日常维护的能力，平台一周内就会沦为吃灰的样板间。按四周节奏推进，每一步都有明确的验收标志：
+
+<Steps>
+  <Step>
+    **第 1–3 天｜立主权骨架，跑通首个本地闭环**
+
+    新建并 `git init` 你的 `my-ai-platform/` 目录，写好不超过一页的 `CONTEXT.md` 与最小 `platform.manifest.json`，只把这一个目录授权给 WorkBuddy。拿本周真实的一件杂务（整理三份资料或汇总会议纪要）跑通「读取 `sources/` → 输出到 `drafts/` → 人工确认」。**完成标志**：产出一份你亲自核验可用的交付物，且完成了第一次 Git 提交。
+  </Step>
+  <Step>
+    **第 1–2 周｜固化 2–3 个高频 Skill + 接入自检脚本**
+
+    挑出你手动重复跑过三次以上的流程，按 Agent Skills 规范写成 `SKILL.md`（优先从「资料简报」「周报整理」「写作校对」里选），同时放好 `scripts/platform-doctor.mjs` 并跑通退出码为 `0`。**完成标志**：在新会话里只需一句话就能稳定触发对应流程，且输出格式和上次一致。
+  </Step>
+  <Step>
+    **第 3 周｜接 1 个只读 MCP + 开 1 个 IM 远程轻入口**
+
+    找出最耗费复制粘贴时间的那个外部数据源，接入一个**只读** MCP 连接器；同时绑定你每天最顺手的 IM 渠道（如微信/企微），开启主机保活并在外出时完成一次「手机派活 → 写进 `drafts/` → 手机收摘要」的实测。**完成标志**：连续三次远程触发都能按预期落盘且未污染正式区。
+  </Step>
+  <Step>
+    **第 4 周｜上线 1 条经手动验证的定时任务 + 月度体检节奏**
+
+    挑一件前两周已手动跑稳至少两轮、失败无害的例行任务（例如每日情报初筛或每周成本提醒）挂上定时触发器，把产物固定隔离进 `inbox/`。顺手定一个每月 15 分钟的日历提醒：跑一次 `platform-doctor.mjs`、删掉过期记忆、核对一次套餐积分与账单消耗。**完成标志**：自动化连续运转两周没有静默错报，也没有让你中途救火。
+  </Step>
+</Steps>
+
+---
+
+## 8. 复盘与边界判断
+
+最后留四条冷静的判断，免得把「个人智能平台」想象成什么全能魔法：
+
+1. **它不是「全自动无人公司」，而是 80/20 分工系统**。平台替你吞掉的是收集、搬运、初筛、排版、校验这类占掉八成时间的重体力活；真正决定质量的二成——选什么题、信哪份证据、删哪段废话、签不签发对外结果——必须始终留在人手里。
+2. **明确不适用边界**。这套以 WorkBuddy 为核的本地混合平台，最适合知识工作者、独立开发者、内容创作者和小团队日常运营；它不适合充当高并发线上业务后端、强实时交易系统，也不应违规接入要求严苛数据隔离或禁止出域的核心涉密资料。
+3. **真正抗周期的资产在工作区里，不在按钮上**。模型会半年一代往前冲，客户端菜单也会持续改版。今天你花心思沉淀下来的 `CONTEXT.md`、可验证 `SKILL.md`、干净的 `knowledge/notes/` 和零依赖 `scripts/`，才是跨代升级后依然能直接复利的核心家底。
+4. **永远保持克制扩张**。3 个每周真正在跑的 Skill、2 个边界干净的 MCP、1 条从不制造垃圾的定时任务，远远胜过装满三十个炫酷插件却连 `platform-doctor` 都过不了的样板间。
+
+今天就建起你的 `my-ai-platform/`，放进第一页 `CONTEXT.md`，跑通第一个可验证闭环。等第一个月复盘回头看，你会发现自己已经不再是那个「到处找提示词的人」，而是真的拥有了一套围着自己转的智能工作系统。
+
+<Callout title="说明">
+本文基于 WorkBuddy、Agent Skills 与 Model Context Protocol（MCP）的公开资料及个人工程实践整理，非任何产品官方推广。WorkBuddy 的功能入口、支持模型清单、远程 IM 接入渠道、套餐积分及限时免费活动会随版本持续调整，请以客户端与官方网站的实时说明为准。文中 `scripts/platform-doctor.mjs` 为零依赖教学骨架，省略了自定义敏感词规则、Git pre-commit 钩子与系统钥匙串集成等细节，实际投入使用前请先在隔离工作区完成验证。
+</Callout>
+
+---
+
+### 参考阅读
+
+#### 产品与开放协议
+
+- **WorkBuddy**：[腾讯云 WorkBuddy 产品页](https://cloud.tencent.com/product/workbuddy) · [WorkBuddy 定价与积分说明](https://www.codebuddy.cn/docs/workbuddy/Pricing) — 对应正文多场景工作台定位与 WorkBuddy Code 同账号积分共享口径（以官方实时页面为准）。
+- **Agent Skills**：[Agent Skills Specification](https://agentskills.io/specification) — 对应正文第 2、3、5 节中 `SKILL.md` 结构规范、frontmatter 发现机制与渐进式披露设计。
+- **MCP**：[Model Context Protocol Specification](https://modelcontextprotocol.io/specification) — 对应正文第 3 节中外部工具与数据源标准化接入协议与能力边界。
+
+#### Agent 架构与工程实践
+
+- **Anthropic Engineering**：[Building Effective Agents](https://www.anthropic.com/engineering/building-effective-agents) — 对应正文第 1、3 节中「优先简单可组合流程与清晰工具边界，避免过早复杂化」的架构取舍。
+- **Anthropic Engineering**：[Effective Context Engineering for AI Agents](https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents) — 对应正文第 2、5、6 节中上下文预算控制、分层按需加载与防膨胀治理原则。
+
+### 继续读
+
+- 理解底座：[由浅入深理解 WorkBuddy：从聊天框到工作系统](/blogs/understanding-workbuddy)
+- 资产思维：[抓住 WorkBuddy 上升的红利期，构建你自己的数字资产帝国](/blogs/workbuddy-digital-assets)
+- 底层原理：[从 0 搭建个人专属 Agent：Harness 核心框架、上下文压缩与长程任务处理](/blogs/build-personal-agent-from-scratch)
+- 内容产线：[如何一天更新 N 篇高质量的技术博客：把写作改造成「研究—规范—验收」流水线](/blogs/how-to-publish-n-high-quality-tech-blogs-a-day)
+- 成本治理：[如何管理好你的订阅和预算：从「账单失控」到可观测、可熔断的个人成本治理系统](/blogs/manage-subscriptions-and-budget)
+- 自动防呆：[让自动化不「惊喜」：我给定时任务加的四道保险](/blogs/automation-without-surprises)
+- 操作手册：[上下文工程](/docs/methods/context) · [Skills 沉淀](/docs/methods/skills) · [MCP 工具连接](/docs/methods/mcp) · [自动化与定时任务](/docs/methods/automation) · [多 Agent 协作](/docs/methods/agents) · [记忆与知识管理](/docs/methods/memory)
