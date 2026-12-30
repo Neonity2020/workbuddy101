@@ -1,9 +1,11 @@
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
 import { BookOpen, Compass, Layers } from 'lucide-react';
 import Image from 'next/image';
+import { siteConfig } from '@/lib/site';
 
 export function baseOptions(): BaseLayoutProps {
   return {
+    githubUrl: siteConfig.github,
     nav: {
       title: (
         <span className="flex items-center gap-2 font-semibold tracking-tight">
