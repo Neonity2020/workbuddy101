@@ -1,6 +1,6 @@
 ---
-title: "AI 每日简报｜2026-12-30：开源模型走向物理世界，治理同步收紧"
-description: "最近 24 小时最重要的 8 条 AI 消息：模型开源、世界模型、具身智能融资、监管听证与安全事件。"
+title: "AI 每日简报｜2026-12-30：Gemini 代码失窃引发调查，算力融资与国产芯片同步加速"
+description: "最近 24 小时最重要的 9 条 AI 消息：Gemini 代码外泄、OpenAI 芯片融资、美国国会 AI 听证、前员工安全声明、Meta AI 负责人争议、Qwen-Image-3.5、摩尔线程新芯片、具身智能融资与端侧语音模型开源。"
 date: 2026-12-30
 author: Neonity
 tags: [AI, 每日简报, 行业观察]
@@ -10,105 +10,115 @@ tags: [AI, 每日简报, 行业观察]
 
 ## 今日速览
 
-- **模型能力向物理世界外溢**：视频、全双工多模态和可编程世界模型同日出现。
-- **具身智能继续吸金**：蚂蚁灵波完成 60 亿元 A 轮融资。
-- **监管与安全成为硬约束**：美国国会安排五巨头听证，谷歌披露模型代码外泄，Anthropic 清理隐私争议测试。
+- **安全与监管压力集中释放**：谷歌披露 Gemini 4 两个模型的代码在测试环境被窃，美国国会宣布五大 AI 公司 CEO 将于 2 月 9 日作证，多州总检察长诉讼中出现七名前 AI 研究员的宣誓声明。
+- **算力与芯片竞赛升级**：甲骨文据报安排最高 157 亿美元贷款采购 OpenAI 定制芯片，摩尔线程发布面向大模型训练的 MTT S6000 与十万卡集群方案。
+- **模型与应用继续落地**：阿里发布 Qwen-Image-3.5，蚂蚁系 Robbyant 完成 60 亿元 A 轮融资，Telegram 将 TinyASR 开源许可改为 Apache 2.0。
 
-## 1. Sand.ai 开源 4800 亿参数视频模型 MAGI-2
-
-**日期：2026-12-29**
-
-Sand.ai 向全球开发者开放基础模型权重与推理代码。MAGI-2 采用 480B MoE 架构，原生音画同步生成，支持文生视频、首帧图生视频与图片、视频、音频多模态参考，可输出 540p 或 720p 有声视频。华为昇腾、海光信息、vLLM、SGLang 等生态伙伴完成或即将完成适配。
-
-**为什么值得关注：** 同时具备第一梯队生成能力与可自行部署、继续训练的视频底座仍然稀缺，开源会显著降低科研机构和创作团队的复现与二次开发门槛。
-
-**来源：** [上海证券报·中国证券网](https://www.cnstock.com/commonDetail/849023)、[经济参考报](http://jjckb.xinhuanet.com/20261229/6ffa41a7034745a6b4698f8ae95b3e07/c.html)
-
-## 2. 字节跳动 Seed 推出「可编程世界模型」SeedWorld 1.0 Preview
+## 1. 谷歌披露 Gemini 4 两个模型代码在测试环境被窃，FBI 介入调查
 
 **日期：2026-12-29**
 
-字节跳动 Seed 正式推出 SeedWorld 世界模型，探索 Programmable World Model 新范式：空间布局、物体运动、相机视角与事件逻辑均可独立设定。SeedWorld 1.0 Preview 在物理预测、视听物理、相机控制、交互导航和长时模拟五项公开基准上均超过此前公开最佳结果，先向受邀企业合作伙伴开放。
+谷歌安全团队披露，12 月 24 日至 25 日，攻击者利用涉及员工凭证的漏洞进入一个托管 Gemini 模型的独立云测试环境，复制了已广泛可用的 Gemini 4 Hydrogen 与 Gemini 4 Carbon 两个模型的代码副本。谷歌表示已阻断访问，未发现模型被篡改、内部人员参与或客户、用户及训练数据遭未授权访问，也没有迹象表明未发布的下一代模型受到影响。The Verge 12 月 30 日援引英国《金融时报》报道称，FBI 正在调查此事；谷歌母公司 Alphabet 已在 SEC 文件中将其描述为「重大网络安全事件」。
 
-**为什么值得关注：** 世界模型正从「提示词生成画面」走向「可编程、可交互、可用于机器人训练」的通用仿真底座，内容创作与具身智能两条应用线开始合流。
+**为什么值得关注：** 这是头部 AI 公司首次按重大网络安全事件口径披露前沿模型代码外泄，模型资产、训练管线与访问凭证的安全防护正从技术问题升级为上市公司级合规议题。
 
-**来源：** [字节跳动 Seed 官方博客](https://seed.bytedance.com/zh/blog/seedworld-%E4%B8%96%E7%95%8C%E6%A8%A1%E5%9E%8B%E5%8F%91%E5%B8%83)、[澎湃新闻](https://www.thepaper.cn/newsDetail_forward_34811926)
+**来源：** [Google 官方博客](https://blog.google/innovation-and-ai/technology/safety-security/unauthorized-exfiltration-testing-environment/)、[The Verge](https://www.theverge.com/tech/1063534/google-gemini-hydrogen-carbon-ai-code-theft-fbi)
 
-## 3. OpenBMB 开源全双工多模态智能体 MiniCPM-o 5.5
+## 2. 甲骨文据报安排最高 157 亿美元贷款，向博通采购 OpenAI 定制芯片
 
-**日期：2026-12-29**
+**日期：2026-12-30**
 
-OpenBMB 正式开源 MiniCPM-o 5.5 模型权重。该模型采用 35B-A3B MoE 架构，可在持续对话中同时听、看、说，并同步思考与调用工具。据团队披露，LES 2.0 将显存占用从 42.4 GiB 降至 7.58 GiB（降低 82%），P95 帧级决策延迟从 2.28 秒降至 0.88 秒，可在 M4 iPad 上实时运行。
+据 The Information 报道，甲骨文已安排向博通借款最高 157 亿美元，用于购买 OpenAI 的定制 Jalapeño 芯片并将其租给 OpenAI。甲骨文与博通在各自的监管文件中披露了相匹配的融资条款，但均未点名交易对手或芯片型号。文件显示，甲骨文可在 2029 年 3 月 29 日前以 5.5% 的固定年利率提款，并在五年内按季度偿还，截至 11 月 30 日该安排下没有未偿借款。报道还称，芯片采购总额可能超过贷款规模；此前《华尔街日报》报道 OpenAI 与甲骨文达成了约 3000 亿美元、为期约五年的算力采购协议。
 
-**为什么值得关注：** 低延迟、可本地部署、具备主动工具调用能力的开源全双工模型，为实时语音助手、端侧智能体和人机协作产品提供了新的基础设施选项。
+**为什么值得关注：** 芯片采购正通过供应商融资与租赁结构完成，AI 算力扩张越来越像一项资产负债表工程；定制 ASIC 放量的同时，融资链条的复杂度和集中度也在上升。
 
-**来源：** [OpenBMB 项目与模型卡（MLQ.ai 核验报道）](https://www.mlq.ai/news/openbmb-open-sources-minicpm-o-55-a-full-duplex-model-that-runs-on-ipad)
+**来源：** [CNBC](https://www.cnbc.com/2026/12/30/oracle-broadcom-financing-openai-chips.html)、[Reuters](https://www.reuters.com/technology/oracle-borrowing-up-16-billion-buy-openais-jalapeo-chips-information-reports-2026-12-30/)
 
-## 4. 蚂蚁灵波完成 60 亿元 A 轮融资
-
-**日期：2026-12-29**
-
-蚂蚁灵波宣布完成 60 亿元 A 轮融资，中国电信人工智能基金、汇川产投、深创投、君联资本等 20 余家产业与财务机构参投，蚂蚁集团持续加注。本轮资金主要用于具身原生基础模型研发与商业化落地。据《经济参考报》梳理，这是国内具身智能行业单笔融资第二高的案例。
-
-**为什么值得关注：** 资本正在从单点机器人本体和演示项目，转向「通用大脑 + 基础模型 + 规模化交付」的完整产业链路。
-
-**来源：** [上海证券报·中国证券网](https://www.cnstock.com/commonDetail/848936)、[经济参考报](http://jjckb.xinhuanet.com/20261229/7908d832d4174b2cbac23532ff4de745/c.html)
-
-## 5. 上海公布「模塑申城」智能经济实施方案
-
-**日期：2026-12-29 公布**
-
-上海市人民政府办公厅印发《上海市关于深入推进「模塑申城」加快智能经济发展的实施方案》。方案提出，到 2028 年带动人工智能产业规模超 8500 亿元，推动 2 万台具身智能机器人实景应用，孵化人工智能相关创新企业 3000 家以上；同时实施前沿模型「攀峰」计划，攻关十万亿参数级基础模型，并探索智能体分级治理。
-
-**为什么值得关注：** 地方政策不再只补贴算力和模型，而是同时指向智能体应用、机器人场景、安全治理与商业化生态，政策工具更加系统化。
-
-**来源：** [上海市人民政府办公厅全文（证券时报）](https://www.stcn.com/article/detail/4399580.html)、[财联社](https://www.cls.cn/detail/2575174)
-
-## 6. 美国五大 AI 公司 CEO 将于 2 月 9 日赴众议院作证
+## 3. 美国众议院能源与商务委员会宣布 2 月 9 日举行 AI 听证，五大 AI 公司 CEO 出席
 
 **日期：2026-12-29**
 
-美国众议院能源与商务委员会宣布，Anthropic CEO Dario Amodei、谷歌 CEO Sundar Pichai、Meta CEO Mark Zuckerberg、OpenAI CEO Sam Altman 与 SpaceX CEO Elon Musk 将于 2027 年 2 月 9 日出席 AI 安全听证会。这将是新一届国会首批重量级科技听证之一，议题覆盖安全护栏、行业集中度与监管框架。
+即将出任美国众议院能源与商务委员会主席的 Frank Pallone Jr. 宣布，委员会将于 2027 年 2 月 9 日就前沿 AI 举行听证，证人包括 Anthropic CEO Dario Amodei、谷歌及 Alphabet CEO Sundar Pichai、Meta CEO Mark Zuckerberg、OpenAI CEO Sam Altman 以及 SpaceX CEO Elon Musk。据《卫报》报道，这将是新一届由民主党控制的国会首批重量级科技听证之一，议员正推动独立安全审计、消费者与劳动者保护，以及针对 AI 网络攻击的防护措施，数据中心对电力和水资源的影响也在议题范围内。
 
-**为什么值得关注：** 前沿 AI 公司负责人将首次在统一场合面对跨党派的系统性质询，美国联邦 AI 监管讨论明显升温。
+**为什么值得关注：** 五家前沿 AI 公司的负责人首次在同一场国会听证中集体作证，意味着美国联邦层面的 AI 监管讨论正从提案阶段进入实质质询阶段。
 
-**来源：** [美国众议院能源与商务委员会官网](https://democrats-energycommerce.house.gov/media/press-releases/pallone-announces-february-9-hearing-ai-ceos)、[CBS News](https://www.cbsnews.com/news/ai-ceos-to-testify-before-congress-in-february/)
+**来源：** [美国众议院能源与商务委员会](https://democrats-energycommerce.house.gov/media/press-releases/pallone-announces-february-9-hearing-ai-ceos)、[The Guardian](https://www.theguardian.com/us-news/2026/dec/29/congressional-hearing-ai-musk-zuckerberg-altman-amodei)
 
-## 7. 谷歌披露 Gemini 4 模型代码被窃，Alphabet 提交首份 SEC 8-K
+## 4. 多州总检察长诉讼出现七名 AI 研究员宣誓声明，直指安全评审被弱化
 
-**日期：2026-12-29 披露；事件发生于 12 月 24—25 日**
+**日期：2026-12-29 披露；声明文件于 12 月 28 日提交**
 
-谷歌安全团队发现，攻击者利用员工凭证相关漏洞进入独立云测试环境，复制 Gemini 4 Hydrogen 与 Gemini 4 Carbon 两个已广泛可用模型的代码。Alphabet 在提交给美国证券交易委员会的 Form 8-K 中披露该事件。谷歌表示已封堵访问，没有发现客户、用户或训练数据泄露，也未发现未发布模型受到波及。
+路透社报道，七名今年在大型 AI 公司任职或离职的研究员，应多州总检察长的民事调查传票提交了宣誓声明，作为罗德岛州、肯塔基州、新罕布什尔州和新墨西哥州 12 月提起的诉讼的一部分。四州指控相关 AI 公司违反公共妨害法并从事「超危险」活动，寻求在独立程序确认安全之前禁止开发和发布更先进的 AI 模型。声明指控公司放弃安全评审、未建立针对间谍活动的有效防护，并悄然撤回难以兑现的安全承诺。其中一名前 Anthropic 员工称，CEO Dario Amodei 曾在一份内部文件中把一项内部安全标准形容为「用发夹和胶带拼凑起来」；另一名前 OpenAI 员工称，一名安全研究员曾在内部分享中把即将发布的 GPT-5.6 Sol 称为「OpenAI 发布过的最不对齐的模型」，随后被告知未获晋升部分与该帖有关。OpenAI 否认相关指控，OpenAI 与 Anthropic 均对整体说法提出异议，Meta 拒绝置评。
 
-**为什么值得关注：** 这是 Alphabet 首次按「重大网络安全事件」口径披露 AI 模型代码外泄，模型资产与训练管线的安全防护正在成为上市公司级合规议题。
+**为什么值得关注：** 安全承诺开始以宣誓证词和内部文件的形式进入司法程序，多州总检察长诉讼可能成为推动前沿模型独立安全审计的另一条监管路径。
 
-**来源：** [Google 官方博客](https://blog.google/innovation-and-ai/technology/safety-security/unauthorized-exfiltration-testing-environment/)、Alphabet Form 8-K
+**来源：** [Reuters](https://www.reuters.com/legal/litigation/former-openai-anthropic-researchers-detail-effort-lower-safety-standards-court-2026-12-28/)、[The Economic Times（路透社稿）](https://economictimes.indiatimes.com/tech/artificial-intelligence/former-openai-anthropic-researchers-detail-effort-to-lower-safety-standards-court-documents-show/articleshow/137121298.cms)
 
-## 8. Anthropic 终止 Claude 桌面端反欺诈设备指纹测试
+## 5. Meta AI 负责人私人活动录音曝光后道歉，称言论被断章取义
+
+**日期：2026-12-30**
+
+《纽约时报》拿到的一段录音显示，Meta 首席 AI 官 Alexandr Wang 在今年夏天由投资机构 Greenoaks 举办的创始人活动上，用侮辱性词汇形容人类，并预测 AI 会比人类更擅长经营企业、取代包括创业者在内的劳动者；他还称政府最终会重新分配 AI 创造的财富，「也许世界会变得像挪威那样」。Wang 随后在 X 上道歉，称自己的用词「完全愚蠢且错误」，但表示相关片段被断章取义，他当时是被要求探讨关于 AI 未来的挑衅性情景。Greenoaks 创始人 Neil Mehta 也证实自己刻意要求 Wang 提出更尖锐的情景。
+
+**为什么值得关注：** 大型 AI 公司高管在公开场合强调「赋能人类」，私下却讨论人类被替代与财富再分配，这种落差正在成为公众信任和 AI 治理争论的焦点。
+
+**来源：** [CNN](https://www.cnn.com/2026/12/30/business/meta-ai-chief-alexandr-wang-apology-hnk)、[TechCrunch](https://techcrunch.com/2026/12/29/meta-has-been-selling-a-sunny-story-about-ai-but-in-private-its-chief-ai-officer-painted-a-different-picture/)
+
+## 6. 阿里发布 Qwen-Image-3.5，主打百轮连续编辑一致性
+
+**日期：2026-12-30**
+
+阿里通义千问团队发布 Qwen-Image-3.5，定位为文生图、图生图和多轮连续编辑一体的图像模型。团队称新模型生成更快、指令理解更准确，并能更好地保留无需修改的区域，可在超过 100 轮连续编辑中维持像素级一致性；官方演示包括蒙娜丽莎更换 500 套服装、手写信逐字生成 158 步以及 42 步推箱子游戏。模型单次请求支持最多 10 张参考图，可直接生成带透明通道的 RGBA 图像，并支持数十种语言的画面文字渲染。该模型已通过 QwenCloud 与阿里云百炼 API 提供，尚未开放本地权重；据 The Decoder 报道，国际 API 输出价格低于上一代，但每张输入参考图的计费有所上调。
+
+**为什么值得关注：** 图像编辑的竞争重点正从「单次生成质量」转向长链修改后的稳定性、参考图组合与透明素材生产能力，这直接关系到电商、广告和内容团队的可用成本。
+
+**来源：** [Qwen 官方博客](https://qwen.ai/blog?id=qwen-image-3.5)、[The Decoder](https://the-decoder.com/alibaba-says-qwen-image-3-5-can-preserve-image-details-through-hundreds-of-edits/)
+
+## 7. 摩尔线程发布 MTT S6000 训练芯片与十万卡集群方案
+
+**日期：2026-12-29 发布；12 月 30 日媒体报道**
+
+在 12 月 29 日于北京举行的年度开发者大会上，摩尔线程发布旗舰训练芯片 MTT S6000、推理芯片 MTT T1000，以及可容纳 10 万张 GPU 的超算架构。公司称 S6000 的 AI 算力达到上一代的三倍，支持原生 FP4 计算和更高带宽的 GPU 互联；搭载 16 颗 S6000 与 2.3TB 内存的 SGX6000H 服务器，据称大模型训练性能约为上一代 S5000 平台的五倍。T1000 面向大语言模型、视频生成、搜索推荐等推理场景，并配套 32 卡配置；更大的夸娥 3.0 集群设计支持超过 10 万亿参数模型。摩尔线程未给出 S6000 的量产时间表，其第三季度营收为 16 亿元、利润 4930 万元，公告后股价早盘一度涨 10%，收盘仅涨 0.2%。
+
+**为什么值得关注：** 美国《出口管制现代化法案》即将生效之际，中国 GPU 厂商正把产品线从推理补齐到大规模训练，并以整机柜和集群方案争夺国产替代订单；但量产节奏与软件生态仍是落地关键。
+
+**来源：** [Fortune](https://fortune.com/2026/12/30/one-of-chinas-budding-nvidia-challengers-debuts-a-new-ai-training-chip-just-days-before-new-export-controls-take-effect/)、[TechNode](https://technode.com/2026/12/29/moore-threads-unveils-new-ai-training-and-inference-chips-alongside-100000-gpu-cluster/)
+
+## 8. 蚂蚁集团创立的 Robbyant 完成 60 亿元 A 轮融资
 
 **日期：2026-12-29**
 
-Anthropic 结束了一项覆盖不到 10% Free、Pro、Max 与 Ultra 账户的 Claude 桌面端反欺诈测试，并移除 Umber Finch 追踪模块。公司称测试未读取用户聊天内容，正在删除已收集数据。该测试曾采集设备容量、短时间键盘操作次数等信息，用于识别批量运营账号与转售访问权限的行为。
+蚂蚁集团创立的具身智能公司 Robbyant 宣布完成 6 亿元人民币（约 8.4 亿美元）A 轮融资，超过 20 家战略与财务投资者参投。路透社援引知情人士称，蓝思科技、君联资本、春华资本和凯辉基金参与了本轮融资，公司投后估值超过 200 亿元；Robbyant 未披露估值并对估值消息不予进一步置评。公司表示，本轮资金将主要用于继续研发具身原生基础模型并加快商业化落地。Robbyant 成立于 2024 年 12 月，业务覆盖高精度空间感知、动态环境交互和通用灵巧操作。
 
-**为什么值得关注：** AI 客户端为了风控可以采集多少设备与行为数据，正在成为产品信任和隐私治理的新边界。
+**为什么值得关注：** 具身智能的融资正在向「通用机器人基础模型 + 多硬件适配 + 商业场景交付」集中，资本更看重能否把模型能力转化为可复制的部署收入。
 
-**来源：** [财联社](https://www.cls.cn/detail/2576173)、BleepingComputer
+**来源：** [Reuters](https://www.reuters.com/world/asia-pacific/ant-group-founded-ai-firm-robbyant-raises-840-million-funding-round-2026-12-29/)、[The Hindu BusinessLine（路透社稿）](https://www.thehindubusinessline.com/info-tech/ant-group-founded-ai-firm-robbyantraises-840-million-in-funding-round/article71867858.ece)
+
+## 9. Telegram 将端侧语音识别项目 TinyASR 改为 Apache 2.0 许可
+
+**日期：2026-12-29**
+
+Telegram 的端侧语音识别项目 TinyASR 将库与模型文件的许可证从 GPL-3.0-or-later 改为 Apache 2.0，允许开发者更自由地再分发、修改和集成。TinyASR 通过 Rust 库和 C API 在本地运行，官方模型卡列出 38 个 INT4 量化语言包，覆盖 75 种语言及文字变体，单个模型约 30 至 38 MiB、约 6000 万参数；项目自测显示英语 FLEURS 词错误率为 7.77%，略逊于 Apple Speech 的 7.43% 和 Whisper Small 的 6.69%，但在印地语、阿拉伯语等语种上优于 Google ML Kit 与 Apple 方案。仓库历史显示 TinyASR 最初于 12 月 17 日发布，此次变更主要是许可条款调整。
+
+**为什么值得关注：** 宽松许可证降低了手机厂商、桌面应用和浏览器端集成离线多语种语音识别的法律与分发成本，但自测基准也提醒团队在不同语种和真实录音环境下仍需自行评估准确率。
+
+**来源：** [GitHub 仓库](https://github.com/dkaraush/tinyasr)、[Hugging Face 模型卡](https://huggingface.co/TelegramMessenger/TinyASR)、[Unite.AI](https://www.unite.ai/telegram-relicenses-tinyasr-and-its-models-under-apache-2-0/)
 
 ## 当日趋势小结
 
-### 1. 开源模型从「生成内容」迈向「实时交互与模拟物理世界」
+### 1. 安全、诉讼与监管同时收紧
 
-MAGI-2 的原生音画视频、MiniCPM-o 5.5 的全双工端侧智能体、SeedWorld 的可编程 4D 世界，共同把模型能力推向低延迟、可控制、可落地的物理场景。下一阶段的竞争不只是榜单分数，而是能否在真实设备、真实机器人和真实业务流程中稳定运行。
+从 Gemini 4 代码外泄与 FBI 介入，到美国国会安排五大 AI 公司 CEO 同台作证，再到多州总检察长诉讼中出现前员工的宣誓声明，模型资产保护、内部安全评审和外部合规审查正在同时加压。AI 公司的安全叙事不再只靠自愿承诺，而要面对司法取证与公开质询。
 
-### 2. 资本与政策同向押注具身智能
+### 2. 算力扩张进入金融工程与国产替代双线竞速
 
-蚂蚁灵波 60 亿元融资与上海 8500 亿元产业目标、2 万台机器人部署形成呼应。具身智能正在从技术验证走向场景交付，基础模型、数据管线、系统集成与规模化服务成为新的投资与政策焦点。
+甲骨文通过博通融资采购 OpenAI 定制芯片，说明先进算力的竞争越来越依赖供应商融资、租赁和长期采购承诺；与此同时，摩尔线程在美国出口管制生效前发布训练芯片与十万卡集群方案，国产 GPU 正试图从推理补课走向大模型训练。
 
-### 3. 安全治理同步收紧
+### 3. 模型能力向「可编辑、可部署、可交付」收敛
 
-从美国国会五巨头听证、中国地方智能体分级治理，到谷歌代码外泄监管披露与 Anthropic 隐私争议，模型资产保护、用户数据合规和前沿能力风险正成为 AI 商业化的硬约束。
+Qwen-Image-3.5 强调百轮编辑一致性，Robbyant 把融资投向具身基础模型与商业化，Telegram 则用 Apache 2.0 降低端侧语音模型的集成门槛。年末的产品与资本动作都指向同一个方向：能否在真实工作流和真实设备上稳定交付，比单次演示更重要。
 
-**一句话总结：** 当日 AI 行业呈现「能力加速外溢到物理世界、资本政策集中加码具身智能、规则与安全防护同步补位」的年末格局。
+**一句话总结：** 12 月 30 日的 AI 行业一边面对代码失窃、国会听证与州级诉讼带来的安全合规压力，一边在算力融资、国产芯片、图像编辑和端侧模型上继续加速落地。
 
 ---
 
